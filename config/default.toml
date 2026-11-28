@@ -30,8 +30,13 @@ battery = true
 process = true
 
 [input]
-# Liste blanche des raccourcis. Le client envoie une clé (id), jamais une combinaison en clair.
-# 5 raccourcis de base (feuille de route étape 9) — profils complétés par l'épic 03.
+# Liste blanche des raccourcis, groupés par profil (épic 03).
+# Le client envoie une clé (id), jamais une combinaison ou commande en clair.
+# Toute clé non déclarée ici est rejetée (403) et journalisée.
+# Règle absolue : le profil "system" est limité aux actions sûres
+# (lock_session, screen_off) — jamais d'arrêt machine arbitraire.
+
+# --- Profil Média ---
 [[input.shortcuts]]
 id = "media.play_pause"
 profile = "media"
@@ -48,14 +53,87 @@ profile = "media"
 action = "media_prev"
 
 [[input.shortcuts]]
-id = "volume.up"
+id = "media.volume_up"
 profile = "media"
 action = "volume_up"
 
 [[input.shortcuts]]
-id = "volume.down"
+id = "media.volume_down"
 profile = "media"
 action = "volume_down"
+
+[[input.shortcuts]]
+id = "media.mute"
+profile = "media"
+action = "mute"
+
+# --- Profil Présentation ---
+[[input.shortcuts]]
+id = "presentation.next_slide"
+profile = "presentation"
+action = "next_slide"
+
+[[input.shortcuts]]
+id = "presentation.prev_slide"
+profile = "presentation"
+action = "prev_slide"
+
+[[input.shortcuts]]
+id = "presentation.start_slideshow"
+profile = "presentation"
+action = "start_slideshow"
+
+[[input.shortcuts]]
+id = "presentation.end_slideshow"
+profile = "presentation"
+action = "end_slideshow"
+
+[[input.shortcuts]]
+id = "presentation.laser_pointer"
+profile = "presentation"
+action = "laser_pointer"
+
+# --- Profil Productivité ---
+[[input.shortcuts]]
+id = "productivity.copy"
+profile = "productivity"
+action = "copy"
+
+[[input.shortcuts]]
+id = "productivity.paste"
+profile = "productivity"
+action = "paste"
+
+[[input.shortcuts]]
+id = "productivity.undo"
+profile = "productivity"
+action = "undo"
+
+[[input.shortcuts]]
+id = "productivity.find"
+profile = "productivity"
+action = "find"
+
+[[input.shortcuts]]
+id = "productivity.new_tab"
+profile = "productivity"
+action = "new_tab"
+
+[[input.shortcuts]]
+id = "productivity.close_tab"
+profile = "productivity"
+action = "close_tab"
+
+# --- Profil Système (sûrs uniquement) ---
+[[input.shortcuts]]
+id = "system.lock_session"
+profile = "system"
+action = "lock_session"
+
+[[input.shortcuts]]
+id = "system.screen_off"
+profile = "system"
+action = "screen_off"
 
 # Seuils et alertes : metric = nom de sonde, gt = seuil, for_secs = durée au-dessus du seuil.
 # notify = notification vers la page web ; shortcut (optionnel) = clé de la liste blanche ci-dessus.
@@ -64,4 +142,5 @@ metric = "cpu"
 gt = 90.0
 for_secs = 300
 notify = true
+# Exécution d'un raccourci de la liste blanche si l'alerte se déclenche :
 # shortcut = "system.lock_session"

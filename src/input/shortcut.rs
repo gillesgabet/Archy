@@ -177,37 +177,109 @@ mod tests {
         assert_eq!(Action::from_name(""), None);
     }
 
+    // Un test unitaire par entrée de la liste blanche (règle AGENTS.md) :
+    // toute entrée ajoutée à config/default.toml doit avoir son test ici.
+    macro_rules! test_entree_whitelist {
+        ($nom:ident, $id:expr, $action:expr) => {
+            #[test]
+            fn $nom() {
+                let path = concat!(env!("CARGO_MANIFEST_DIR"), "/config/default.toml");
+                let config =
+                    crate::config::Config::load(Path::new(path)).expect("default.toml valide");
+                let wl = Whitelist::from_config(&config.input.shortcuts);
+                let s = wl
+                    .get($id)
+                    .unwrap_or_else(|| panic!("entrée absente de la liste blanche: {}", $id));
+                assert_eq!(s.action, $action, "action de {}", $id);
+                assert!(!s.profile.trim().is_empty(), "profil de {}", $id);
+            }
+        };
+    }
+
+    // Profil média
+    test_entree_whitelist!(
+        entree_media_play_pause,
+        "media.play_pause",
+        Action::MediaPlayPause
+    );
+    test_entree_whitelist!(entree_media_next, "media.next", Action::MediaNext);
+    test_entree_whitelist!(entree_media_prev, "media.prev", Action::MediaPrev);
+    test_entree_whitelist!(entree_media_volume_up, "media.volume_up", Action::VolumeUp);
+    test_entree_whitelist!(
+        entree_media_volume_down,
+        "media.volume_down",
+        Action::VolumeDown
+    );
+    test_entree_whitelist!(entree_media_mute, "media.mute", Action::Mute);
+    // Profil présentation
+    test_entree_whitelist!(
+        entree_presentation_next_slide,
+        "presentation.next_slide",
+        Action::NextSlide
+    );
+    test_entree_whitelist!(
+        entree_presentation_prev_slide,
+        "presentation.prev_slide",
+        Action::PrevSlide
+    );
+    test_entree_whitelist!(
+        entree_presentation_start_slideshow,
+        "presentation.start_slideshow",
+        Action::StartSlideshow
+    );
+    test_entree_whitelist!(
+        entree_presentation_end_slideshow,
+        "presentation.end_slideshow",
+        Action::EndSlideshow
+    );
+    test_entree_whitelist!(
+        entree_presentation_laser_pointer,
+        "presentation.laser_pointer",
+        Action::LaserPointer
+    );
+    // Profil productivité
+    test_entree_whitelist!(entree_productivity_copy, "productivity.copy", Action::Copy);
+    test_entree_whitelist!(
+        entree_productivity_paste,
+        "productivity.paste",
+        Action::Paste
+    );
+    test_entree_whitelist!(entree_productivity_undo, "productivity.undo", Action::Undo);
+    test_entree_whitelist!(entree_productivity_find, "productivity.find", Action::Find);
+    test_entree_whitelist!(
+        entree_productivity_new_tab,
+        "productivity.new_tab",
+        Action::NewTab
+    );
+    test_entree_whitelist!(
+        entree_productivity_close_tab,
+        "productivity.close_tab",
+        Action::CloseTab
+    );
+    // Profil système (sûrs uniquement)
+    test_entree_whitelist!(
+        entree_system_lock_session,
+        "system.lock_session",
+        Action::LockSession
+    );
+    test_entree_whitelist!(
+        entree_system_screen_off,
+        "system.screen_off",
+        Action::ScreenOff
+    );
+
     #[test]
-    fn whitelist_resout_chaque_raccourci_de_base() {
-        let configs = vec![
-            base_shortcut("media.play_pause", "media_play_pause"),
-            base_shortcut("media.next", "media_next"),
-            base_shortcut("media.prev", "media_prev"),
-            base_shortcut("volume.up", "volume_up"),
-            base_shortcut("volume.down", "volume_down"),
-        ];
-        let wl = Whitelist::from_config(&configs);
-        assert_eq!(wl.len(), 5);
-        assert_eq!(
-            wl.get("media.play_pause").map(|s| s.action),
-            Some(Action::MediaPlayPause)
-        );
-        assert_eq!(
-            wl.get("media.next").map(|s| s.action),
-            Some(Action::MediaNext)
-        );
-        assert_eq!(
-            wl.get("media.prev").map(|s| s.action),
-            Some(Action::MediaPrev)
-        );
-        assert_eq!(
-            wl.get("volume.up").map(|s| s.action),
-            Some(Action::VolumeUp)
-        );
-        assert_eq!(
-            wl.get("volume.down").map(|s| s.action),
-            Some(Action::VolumeDown)
-        );
+    fn profil_system_limite_aux_actions_sures() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/config/default.toml");
+        let config = crate::config::Config::load(Path::new(path)).expect("default.toml valide");
+        let wl = Whitelist::from_config(&config.input.shortcuts);
+        let system_actions: Vec<Action> = wl
+            .all()
+            .into_iter()
+            .filter(|s| s.profile == "system")
+            .map(|s| s.action)
+            .collect();
+        assert_eq!(system_actions, vec![Action::LockSession, Action::ScreenOff]);
     }
 
     #[test]
