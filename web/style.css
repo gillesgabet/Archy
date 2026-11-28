@@ -1,0 +1,52 @@
+body {
+  font-family: sans-serif;
+  background: #16181d;
+  color: #d7dae0;
+  margin: 0;
+  padding: 12px;
+}
+
+h1 { font-size: 1.4em; }
+h2 { font-size: 1.1em; margin-top: 1.2em; }
+h3 { font-size: 1em; margin-bottom: 4px; }
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.85em;
+}
+
+th, td {
+  border: 1px solid #333;
+  padding: 3px 6px;
+  text-align: left;
+}
+
+th { background: #22262e; }
+
+button {
+  background: #2b3a55;
+  color: #fff;
+  border: 1px solid #4a5a75;
+  border-radius: 4px;
+  padding: 8px 10px;
+  margin: 3px;
+  font-size: 0.9em;
+}
+
+input {
+  background: #0f1114;
+  color: #d7dae0;
+  border: 1px solid #444;
+  padding: 6px;
+}
+
+#curves {
+  background: #0f1114;
+  border: 1px solid #333;
+  max-width: 100%;
+}
+
+.shortcut-group { margin-bottom: 8px; }
+
+#login-status, #metrics-status { font-size: 0.8em; color: #8a919e; }

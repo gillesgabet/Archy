@@ -1,0 +1,67 @@
+# Configuration Archy (hub local).
+# Démarrage : ./target/release/archy --config config/default.toml
+# (ou variable d'environnement ARCHY_CONFIG, ou config/default.toml par défaut)
+
+[server]
+# IP locale explicite du hub — jamais 0.0.0.0 / :: (rejeté au démarrage).
+listen_ip = "192.168.1.10"
+port = 8080
+# Jeton partagé obligatoire sur tous les endpoints (Authorization: Bearer <token> ou ?token=...).
+# À remplacer par une valeur longue et aléatoire avant déploiement.
+token = "CHANGE_ME_LONG_RANDOM_TOKEN"
+# Répertoire des fichiers statiques servis sur /.
+web_dir = "web"
+
+[collector]
+# Fréquence de collecte des sondes (secondes).
+interval_secs = 2
+# Historique en mémoire (ring buffer), en heures.
+ring_buffer_hours = 24
+
+# Sondes actives (une sonde = un fichier dans src/collector/).
+[modules]
+cpu = true
+ram = true
+gpu = true
+disk = true
+temperature = true
+network = true
+battery = true
+process = true
+
+[input]
+# Liste blanche des raccourcis. Le client envoie une clé (id), jamais une combinaison en clair.
+# 5 raccourcis de base (feuille de route étape 9) — profils complétés par l'épic 03.
+[[input.shortcuts]]
+id = "media.play_pause"
+profile = "media"
+action = "media_play_pause"
+
+[[input.shortcuts]]
+id = "media.next"
+profile = "media"
+action = "media_next"
+
+[[input.shortcuts]]
+id = "media.prev"
+profile = "media"
+action = "media_prev"
+
+[[input.shortcuts]]
+id = "volume.up"
+profile = "media"
+action = "volume_up"
+
+[[input.shortcuts]]
+id = "volume.down"
+profile = "media"
+action = "volume_down"
+
+# Seuils et alertes : metric = nom de sonde, gt = seuil, for_secs = durée au-dessus du seuil.
+# notify = notification vers la page web ; shortcut (optionnel) = clé de la liste blanche ci-dessus.
+[[alerts]]
+metric = "cpu"
+gt = 90.0
+for_secs = 300
+notify = true
+# shortcut = "system.lock_session"

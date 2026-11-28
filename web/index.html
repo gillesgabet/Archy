@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Archy</title>
+<script>
+// Récupère le jeton (query ?token=... ou localStorage) puis charge CSS/JS avec le jeton.
+(function () {
+  'use strict';
+  var m = /[?&]token=([^&]+)/.exec(window.location.search);
+  var token = m ? decodeURIComponent(m[1]) : (window.localStorage.getItem('archy_token') || '');
+  if (m) { window.localStorage.setItem('archy_token', token); }
+  window.ARCHY_TOKEN = token;
+  var link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = 'style.css?token=' + encodeURIComponent(token);
+  document.head.appendChild(link);
+  var script = document.createElement('script');
+  script.src = 'app.js?token=' + encodeURIComponent(token);
+  document.head.appendChild(script);
+})();
+</script>
+</head>
+<body>
+<h1>Archy</h1>
+
+<section id="login">
+  <label for="token">Jeton :</label>
+  <input id="token" type="password" placeholder="jeton d'accès">
+  <button id="save-token" type="button">Enregistrer</button>
+  <p id="login-status"></p>
+</section>
+
+<section id="metrics">
+  <h2>Métriques</h2>
+  <div id="metrics-status"></div>
+  <table id="metrics-table">
+    <thead><tr><th>Sonde</th><th>Échantillon</th><th>Valeur</th><th>Unité</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <h2>Courbes (historique)</h2>
+  <canvas id="curves" width="320" height="160"></canvas>
+</section>
+
+<section id="alerts">
+  <h2>Alertes</h2>
+  <ul id="alerts-list"></ul>
+</section>
+
+<section id="remote">
+  <h2>Télécommande</h2>
+  <div id="shortcuts"></div>
+</section>
+</body>
+</html>
