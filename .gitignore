@@ -1,0 +1,8 @@
+/target
+Cargo.lock.bak
+/agent/
+/.claude/
+*.swp
+*.swo
+*~
+.DS_Store

@@ -1,0 +1,10 @@
+[package]
+name = "archy"
+version = "0.1.0"
+edition = "2021"
+description = "Hub local de supervision PC et de télécommande (métriques système, raccourcis clavier whitelistés) servi en HTTP sur le réseau local"
+license = "MIT"
+
+# Épic 01 (sprint 1.1) : socle avec la bibliothèque standard seule.
+# Toute dépendance externe est ajoutée par les épics suivantes, avec justification.
+[dependencies]
