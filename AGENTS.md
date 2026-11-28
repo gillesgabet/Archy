@@ -37,6 +37,7 @@ Le projet est découpé en épics (voir `docs/epics/`) :
 1. **Épic 01 — Fondations** : socle Rust (édition 2021, zéro dépendance), dépôt GitHub « Archy », installation du skill RUST (`rust-mcp-server-generator`, voir `HOWTO.md`).
 2. **Épic 02 — Supervision du PC** : authentification par jeton, liste blanche de raccourcis, page web minimale, sondes CPU/RAM/GPU/DISQUE/température sur `/api/metrics`, configuration TOML, sondes additionnelles, seuils/alertes, historique en mémoire (~24 h).
 3. **Épic 03 — Télécommande et productivité** : profils de raccourcis (Média, Présentation, Productivité, Système sûrs) exécutables via `POST /api/input`.
+4. **Épic 04 — Intégrations externes et assistant** : météo (`GET /api/weather`), agenda ICS local (`GET /api/agenda`), tâches TOML locales (`GET /api/tasks`), relais IA (`POST /api/assist`) — traits communs dans `src/integrations/`, clés API via variables d'environnement uniquement.
 
 ### Règles de gestion git
 

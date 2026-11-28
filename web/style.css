@@ -50,3 +50,21 @@ input {
 .shortcut-group { margin-bottom: 8px; }
 
 #login-status, #metrics-status { font-size: 0.8em; color: #8a919e; }
+
+#clock {
+  position: fixed;
+  top: 8px;
+  right: 10px;
+  font-size: 0.85em;
+  color: #8a919e;
+}
+
+#assist-prompt { width: 70%; }
+#assist-reply {
+  margin-top: 6px;
+  padding: 6px;
+  background: #0f1114;
+  border: 1px solid #333;
+  min-height: 1.2em;
+  white-space: pre-wrap;
+}

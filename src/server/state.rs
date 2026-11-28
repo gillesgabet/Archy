@@ -8,6 +8,7 @@ use tokio::sync::RwLock;
 use crate::collector::{HistoryBuffer, Metric, Probe};
 use crate::config::Config;
 use crate::input::{InputExecutor, Whitelist};
+use crate::integrations::{build_integrations, Integrations};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AlertEvent {
@@ -34,6 +35,7 @@ pub struct AppState {
     pub alerts: Arc<Mutex<AlertsState>>,
     pub whitelist: Arc<Whitelist>,
     pub executor: Arc<dyn InputExecutor>,
+    pub integrations: Integrations,
 }
 
 impl AppState {
@@ -51,6 +53,7 @@ impl AppState {
             metrics: Arc::new(RwLock::new(HashMap::new())),
             alerts: Arc::new(Mutex::new(AlertsState::default())),
             probes: Arc::new(probes),
+            integrations: build_integrations(&config.integrations),
             config: Arc::new(config),
             executor: Arc::from(executor),
         }

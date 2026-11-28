@@ -144,6 +144,75 @@
     });
   }
 
+  function pollWeather() {
+    api('GET', '/api/weather', null, function (status, text) {
+      if (status !== 200) { el('weather-box').textContent = 'indisponible (' + status + ')'; return; }
+      try {
+        var w = JSON.parse(text);
+        el('weather-box').textContent = w.summary + ', ' + w.temperature_c.toFixed(1) + ' °C (ressenti ' +
+          w.feels_like_c.toFixed(1) + ' °C), humidité ' + w.humidity_percent.toFixed(0) + ' %, vent ' +
+          w.wind_speed_kmh.toFixed(0) + ' km/h [' + w.provider + ']';
+      } catch (e) { el('weather-box').textContent = 'erreur de lecture'; }
+    });
+  }
+
+  function pollAgenda() {
+    api('GET', '/api/agenda?days=7', null, function (status, text) {
+      if (status !== 200) { return; }
+      try {
+        var list = el('agenda-list');
+        list.innerHTML = '';
+        var events = JSON.parse(text).events || [];
+        for (var i = 0; i < events.length; i++) {
+          var li = document.createElement('li');
+          li.textContent = events[i].start + ' — ' + events[i].summary;
+          list.appendChild(li);
+        }
+      } catch (e) { /* ignore */ }
+    });
+  }
+
+  function pollTasks() {
+    api('GET', '/api/tasks', null, function (status, text) {
+      if (status !== 200) { return; }
+      try {
+        var list = el('tasks-list');
+        list.innerHTML = '';
+        var tasks = JSON.parse(text).tasks || [];
+        for (var i = 0; i < tasks.length; i++) {
+          var li = document.createElement('li');
+          li.textContent = (tasks[i].done ? '[x] ' : '[ ] ') + tasks[i].title +
+            (tasks[i].due ? ' (échéance ' + tasks[i].due + ')' : '');
+          list.appendChild(li);
+        }
+      } catch (e) { /* ignore */ }
+    });
+  }
+
+  function sendAssist() {
+    var prompt = el('assist-prompt').value;
+    if (!prompt) { return; }
+    el('assist-reply').textContent = '…';
+    api('POST', '/api/assist', JSON.stringify({ prompt: prompt }), function (status, text) {
+      if (status === 200) {
+        try { el('assist-reply').textContent = JSON.parse(text).reply; }
+        catch (e) { el('assist-reply').textContent = text; }
+      } else {
+        el('assist-reply').textContent = 'erreur ' + status + ' : ' + text;
+      }
+    });
+    el('assist-prompt').value = '';
+  }
+
+  function tickClock() {
+    el('clock').textContent = new Date().toLocaleString();
+  }
+
+  el('assist-send').onclick = sendAssist;
+  el('assist-prompt').onkeypress = function (ev) {
+    if (ev && ev.keyCode === 13) { sendAssist(); }
+  };
+
   el('save-token').onclick = function () {
     token = el('token').value;
     window.localStorage.setItem('archy_token', token);
@@ -156,6 +225,14 @@
   pollMetrics();
   pollAlerts();
   loadShortcuts();
+  pollWeather();
+  pollAgenda();
+  pollTasks();
+  tickClock();
   window.setInterval(pollMetrics, 2000);
   window.setInterval(pollAlerts, 5000);
+  window.setInterval(pollWeather, 60000);
+  window.setInterval(pollAgenda, 60000);
+  window.setInterval(pollTasks, 30000);
+  window.setInterval(tickClock, 1000);
 })();

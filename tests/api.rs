@@ -114,6 +114,22 @@ metric = "cpu"
 gt = 99.0
 for_secs = 1
 notify = true
+
+[integrations]
+[integrations.weather]
+enabled = true
+provider = "static"
+[integrations.agenda]
+enabled = true
+ics_path = "tests/fixtures/agenda.ics"
+[integrations.tasks]
+enabled = true
+path = "tests/fixtures/tasks.toml"
+[integrations.assistant]
+enabled = true
+provider = "stub"
+max_prompt_chars = 100
+timeout_secs = 5
 "#;
 
 fn test_state() -> (AppState, std::sync::Arc<RecordingExecutor>) {
@@ -152,6 +168,9 @@ async fn sans_jeton_tout_est_401() {
         "/api/metrics/history?probe=cpu",
         "/api/input",
         "/api/alerts",
+        "/api/weather",
+        "/api/agenda?days=7",
+        "/api/tasks",
         "/app.js",
         "/style.css",
     ] {
@@ -195,6 +214,9 @@ async fn bon_jeton_bearer_donne_200_sur_les_routes() {
         "/api/metrics/history?probe=cpu",
         "/api/input",
         "/api/alerts",
+        "/api/weather",
+        "/api/agenda",
+        "/api/tasks",
     ] {
         let req = Request::builder()
             .uri(uri)

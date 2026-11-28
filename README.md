@@ -1,6 +1,6 @@
 # Archy
 
-Hub local en Rust exécuté sur un PC qui collecte des métriques système (CPU, GPU, RAM, disques, températures, réseau, batterie, processus), simule des raccourcis clavier **uniquement depuis une liste blanche déclarée en configuration**, et sert une interface web légère consultée depuis un téléphone Android 6.0 (navigateur uniquement, aucune application native).
+Hub local en Rust exécuté sur un PC qui collecte des métriques système (CPU, GPU, RAM, disques, températures, réseau, batterie, processus), simule des raccourcis clavier **uniquement depuis une liste blanche déclarée en configuration**, relaie un assistant IA et des intégrations (météo, agenda, tâches), et sert une interface web légère consultée depuis un téléphone Android 6.0 (navigateur uniquement, aucune application native).
 
 Le téléphone, connecté en USB ou au WI-FI domestique, agit comme tableau de bord et télécommande.
 
