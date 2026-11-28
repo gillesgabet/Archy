@@ -24,3 +24,7 @@ tower = { version = "0.5.3", features = ["util"] }
 
 [target."cfg(windows)".dependencies]
 enigo = "0.6.1"
+
+# Faux positif avec -D warnings sur une crate lib+bin+tests (anyhow/tower non utilisés partout).
+[lints.rust]
+unused_crate_dependencies = "allow"
