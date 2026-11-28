@@ -1,0 +1,9 @@
+# Tâches locales (lecture seule via GET /api/tasks).
+[[tasks]]
+title = "Exemple de tâche ouverte"
+done = false
+due = "2026-12-31"
+
+[[tasks]]
+title = "Exemple de tâche faite"
+done = true

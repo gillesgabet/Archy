@@ -1,0 +1,8 @@
+[[tasks]]
+title = "Tâche de test A"
+done = false
+due = "2026-12-31"
+
+[[tasks]]
+title = "Tâche de test B"
+done = true

@@ -144,3 +144,37 @@ for_secs = 300
 notify = true
 # Exécution d'un raccourci de la liste blanche si l'alerte se déclenche :
 # shortcut = "system.lock_session"
+
+# Intégrations externes (épic 04). Aucune clé API dans ce fichier :
+# les secrets sont lus via des variables d'environnement (api_key_env).
+[integrations]
+
+# Météo courante. "open-meteo" = appel sortant sans clé API ; "static" = réponse embarquée (démo/tests).
+[integrations.weather]
+enabled = true
+provider = "open-meteo"
+latitude = 48.8566
+longitude = 2.3522
+
+# Agenda : fichier .ics local relu à chaque requête.
+[integrations.agenda]
+enabled = true
+ics_path = "config/agenda.ics"
+
+# Tâches : fichier TOML local, lecture seule.
+[integrations.tasks]
+enabled = true
+path = "config/tasks.toml"
+
+# Assistant IA (relais POST /api/assist).
+# "stub" = réponse locale de démo ; "openai-compatible" = relais HTTP vers endpoint
+# (clé API lue dans la variable d'environnement indiquée par api_key_env).
+[integrations.assistant]
+enabled = true
+provider = "stub"
+# provider = "openai-compatible"
+# endpoint = "https://api.mistral.ai/v1/chat/completions"
+# model = "mistral-small-latest"
+# api_key_env = "ARCHY_ASSIST_API_KEY"
+max_prompt_chars = 2000
+timeout_secs = 30

@@ -4,6 +4,7 @@ pub mod alerts;
 pub mod auth;
 pub mod routes_alerts;
 pub mod routes_input;
+pub mod routes_integrations;
 pub mod routes_metrics;
 pub mod state;
 pub mod static_files;
@@ -28,6 +29,13 @@ pub fn router(state: AppState) -> Router {
             get(routes_input::list_shortcuts).post(routes_input::post_input),
         )
         .route("/api/alerts", get(routes_alerts::get_alerts))
+        .route("/api/weather", get(routes_integrations::get_weather))
+        .route("/api/agenda", get(routes_integrations::get_agenda))
+        .route("/api/tasks", get(routes_integrations::get_tasks))
+        .route(
+            "/api/assist",
+            axum::routing::post(routes_integrations::post_assist),
+        )
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             auth::auth_middleware,

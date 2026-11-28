@@ -14,8 +14,8 @@
 
 ## Où voir les métriques ?
 
-- Page web `/` : métriques courantes + courbes (historique ~24 h en mémoire).
-- API : `GET /api/metrics` (courant), `GET /api/metrics/history?probe=cpu` (historique), `GET /api/alerts` (alertes déclenchées).
+- Page web `/` : métriques courantes + courbes (historique ~24 h en mémoire), météo, agenda, tâches, assistant, télécommande.
+- API : `GET /api/metrics` (courant), `GET /api/metrics/history?probe=cpu` (historique), `GET /api/alerts` (alertes déclenchées), `POST /api/input` (raccourci whitelisté), `GET /api/weather`, `GET /api/agenda?days=N`, `GET /api/tasks`, `POST /api/assist` (relais IA). Toutes protégées par jeton.
 
 ## Comment ajouter un raccourci ?
 
