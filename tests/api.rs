@@ -36,26 +36,78 @@ process = true
 id = "media.play_pause"
 profile = "media"
 action = "media_play_pause"
-
 [[input.shortcuts]]
 id = "media.next"
 profile = "media"
 action = "media_next"
-
 [[input.shortcuts]]
 id = "media.prev"
 profile = "media"
 action = "media_prev"
-
 [[input.shortcuts]]
-id = "volume.up"
+id = "media.volume_up"
 profile = "media"
 action = "volume_up"
-
 [[input.shortcuts]]
-id = "volume.down"
+id = "media.volume_down"
 profile = "media"
 action = "volume_down"
+[[input.shortcuts]]
+id = "media.mute"
+profile = "media"
+action = "mute"
+[[input.shortcuts]]
+id = "presentation.next_slide"
+profile = "presentation"
+action = "next_slide"
+[[input.shortcuts]]
+id = "presentation.prev_slide"
+profile = "presentation"
+action = "prev_slide"
+[[input.shortcuts]]
+id = "presentation.start_slideshow"
+profile = "presentation"
+action = "start_slideshow"
+[[input.shortcuts]]
+id = "presentation.end_slideshow"
+profile = "presentation"
+action = "end_slideshow"
+[[input.shortcuts]]
+id = "presentation.laser_pointer"
+profile = "presentation"
+action = "laser_pointer"
+[[input.shortcuts]]
+id = "productivity.copy"
+profile = "productivity"
+action = "copy"
+[[input.shortcuts]]
+id = "productivity.paste"
+profile = "productivity"
+action = "paste"
+[[input.shortcuts]]
+id = "productivity.undo"
+profile = "productivity"
+action = "undo"
+[[input.shortcuts]]
+id = "productivity.find"
+profile = "productivity"
+action = "find"
+[[input.shortcuts]]
+id = "productivity.new_tab"
+profile = "productivity"
+action = "new_tab"
+[[input.shortcuts]]
+id = "productivity.close_tab"
+profile = "productivity"
+action = "close_tab"
+[[input.shortcuts]]
+id = "system.lock_session"
+profile = "system"
+action = "lock_session"
+[[input.shortcuts]]
+id = "system.screen_off"
+profile = "system"
+action = "screen_off"
 
 [[alerts]]
 metric = "cpu"
@@ -254,13 +306,28 @@ async fn input_rejette_les_cles_non_declarees_avec_403() {
 async fn input_accepte_une_cle_declaree() {
     let (state, executor) = test_state();
     let app = server::router(state);
-    for key in [
-        "media.play_pause",
-        "media.next",
-        "media.prev",
-        "volume.up",
-        "volume.down",
-    ] {
+    let cles: [(&str, Action); 19] = [
+        ("media.play_pause", Action::MediaPlayPause),
+        ("media.next", Action::MediaNext),
+        ("media.prev", Action::MediaPrev),
+        ("media.volume_up", Action::VolumeUp),
+        ("media.volume_down", Action::VolumeDown),
+        ("media.mute", Action::Mute),
+        ("presentation.next_slide", Action::NextSlide),
+        ("presentation.prev_slide", Action::PrevSlide),
+        ("presentation.start_slideshow", Action::StartSlideshow),
+        ("presentation.end_slideshow", Action::EndSlideshow),
+        ("presentation.laser_pointer", Action::LaserPointer),
+        ("productivity.copy", Action::Copy),
+        ("productivity.paste", Action::Paste),
+        ("productivity.undo", Action::Undo),
+        ("productivity.find", Action::Find),
+        ("productivity.new_tab", Action::NewTab),
+        ("productivity.close_tab", Action::CloseTab),
+        ("system.lock_session", Action::LockSession),
+        ("system.screen_off", Action::ScreenOff),
+    ];
+    for (key, _) in cles {
         let req = Request::builder()
             .uri("/api/input")
             .header("Authorization", "Bearer test-token")
@@ -272,16 +339,8 @@ async fn input_accepte_une_cle_declaree() {
         assert_eq!(status, StatusCode::OK, "clé {key}");
         assert!(body.contains("\"status\":\"ok\""));
     }
-    assert_eq!(
-        executor.recorded(),
-        vec![
-            Action::MediaPlayPause,
-            Action::MediaNext,
-            Action::MediaPrev,
-            Action::VolumeUp,
-            Action::VolumeDown
-        ]
-    );
+    let attendues: Vec<Action> = cles.iter().map(|(_, a)| *a).collect();
+    assert_eq!(executor.recorded(), attendues);
 }
 
 #[tokio::test]
@@ -297,12 +356,24 @@ async fn input_liste_les_cles_declarees() {
     assert_eq!(status, StatusCode::OK);
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
     let shortcuts = json["shortcuts"].as_array().unwrap();
-    assert_eq!(shortcuts.len(), 5);
+    assert_eq!(shortcuts.len(), 19);
     let ids: Vec<&str> = shortcuts
         .iter()
         .map(|s| s["id"].as_str().unwrap())
         .collect();
-    assert!(ids.contains(&"media.play_pause"));
+    for id in [
+        "media.play_pause",
+        "presentation.laser_pointer",
+        "productivity.paste",
+        "system.lock_session",
+        "system.screen_off",
+    ] {
+        assert!(ids.contains(&id), "clé {id} manquante");
+    }
+    // les 4 profils sont exposés
+    for profil in ["media", "presentation", "productivity", "system"] {
+        assert!(shortcuts.iter().any(|s| s["profile"] == profil));
+    }
     // aucune combinaison de touches en clair n'est exposée
     assert!(body.contains("media_play_pause"));
 }
@@ -325,7 +396,7 @@ async fn alerts_retourne_une_liste() {
 #[test]
 fn action_depuis_le_toml_de_test_est_coherente() {
     let config = Config::from_str(TEST_TOML).unwrap();
-    assert_eq!(config.input.shortcuts.len(), 5);
+    assert_eq!(config.input.shortcuts.len(), 19);
     assert!(config
         .input
         .shortcuts
