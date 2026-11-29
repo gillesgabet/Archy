@@ -1,16 +1,13 @@
 //! Adaptateurs externes (météo, agenda, tâches, IA) : un trait commun, une source par fichier.
-//! Aucune logique métier dans les adaptateurs.
+//! Aucune logique métier dans les adaptateurs. 0 dépendance : HTTP via `crate::http`.
 
 pub mod agenda;
 pub mod assistant;
 pub mod tasks;
 pub mod weather;
 
-use std::future::Future;
-use std::pin::Pin;
+use std::fmt;
 use std::sync::Arc;
-
-use thiserror::Error;
 
 use crate::config::IntegrationsConfig;
 
@@ -19,23 +16,29 @@ pub use assistant::{AssistantProvider, HttpAssistant, StubAssistant};
 pub use tasks::{Task, TasksProvider, TomlTasksProvider};
 pub use weather::{OpenMeteoProvider, StaticWeatherProvider, WeatherProvider, WeatherReport};
 
-/// Future boxée Send, pour des traits dyn-compatibles sans dépendance externe.
-pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum IntegrationError {
-    #[error("intégration désactivée ou non configurée (clé API absente de l'environnement ?)")]
     NotConfigured,
-    #[error("intégration '{0}' indisponible: {1}")]
     Unavailable(String, String),
-    #[error("réponse invalide de '{0}': {1}")]
     InvalidResponse(String, String),
-    #[error("lecture de {path}: {source}")]
-    Io {
-        path: String,
-        source: std::io::Error,
-    },
+    Io { path: String, source: String },
 }
+
+impl fmt::Display for IntegrationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            IntegrationError::NotConfigured => write!(
+                f,
+                "intégration désactivée ou non configurée (clé API absente de l'environnement ?)"
+            ),
+            IntegrationError::Unavailable(a, b) => write!(f, "intégration '{a}' indisponible: {b}"),
+            IntegrationError::InvalidResponse(a, b) => write!(f, "réponse invalide de '{a}': {b}"),
+            IntegrationError::Io { path, source } => write!(f, "lecture de {path}: {source}"),
+        }
+    }
+}
+
+impl std::error::Error for IntegrationError {}
 
 /// Registre des intégrations actives, construit depuis `[integrations]`.
 #[derive(Clone, Default)]

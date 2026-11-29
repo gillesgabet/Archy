@@ -1,3 +1,5 @@
+> **RÉVISION (épic 05) — RÈGLE ABSOLUE : zéro dépendance externe.** Toute fonctionnalité est auto-développée sur `std` uniquement ; les références à des crates externes ci-dessous (axum, tokio, serde, sysinfo, enigo, reqwest, etc.) sont remplacées par les modules internes (`src/http.rs`, `src/json.rs`, `src/toml.rs`, `src/log.rs`, `src/collector/`, `src/input/`). Voir `docs/epics/epic-05-zero-dependances.md`.
+
 # Épic 1 — Fondations (PROJET.md §4.1)
 
 ## Objectif

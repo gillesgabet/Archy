@@ -1,18 +1,11 @@
-use std::sync::Mutex;
-
-use sysinfo::System;
-
 use super::{Metric, Probe, Sample};
 
-pub struct RamProbe {
-    sys: Mutex<Option<System>>,
-}
+/// Sonde RAM via `/proc/meminfo` (Linux) ou `Win32_OperatingSystem` (Windows), en Ko.
+pub struct RamProbe;
 
 impl RamProbe {
     pub fn new() -> Self {
-        RamProbe {
-            sys: Mutex::new(System::new().ok()),
-        }
+        RamProbe
     }
 }
 
@@ -22,22 +15,52 @@ impl Default for RamProbe {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
+fn read_mem_kb() -> Option<(u64, u64)> {
+    let content = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let mut total = 0u64;
+    let mut available = 0u64;
+    for line in content.lines() {
+        if let Some(rest) = line.strip_prefix("MemTotal:") {
+            total = rest.split_whitespace().next()?.parse().ok()?;
+        } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
+            available = rest.split_whitespace().next()?.parse().ok()?;
+        }
+    }
+    Some((total, available))
+}
+
+#[cfg(target_os = "windows")]
+fn read_mem_kb() -> Option<(u64, u64)> {
+    let out = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            "$os = Get-CimInstance Win32_OperatingSystem; \"$([math]::Round($os.TotalVisibleMemorySize/1024)) $([math]::Round($os.FreePhysicalMemory/1024))\"",
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut it = text.split_whitespace();
+    let total: u64 = it.next()?.parse().ok()?;
+    let free: u64 = it.next()?.parse().ok()?;
+    Some((total, total - free.min(total)))
+}
+
 impl Probe for RamProbe {
     fn name(&self) -> &'static str {
         "ram"
     }
 
     fn poll(&self) -> Metric {
-        let mut guard = match self.sys.lock() {
-            Ok(guard) => guard,
-            Err(_) => return Metric::new(self.name(), Vec::new()),
-        };
-        let Some(sys) = guard.as_mut() else {
+        let Some((total_kb, available_kb)) = read_mem_kb() else {
             return Metric::new(self.name(), Vec::new());
         };
-        sys.refresh_memory();
-        let total = sys.total_memory() as f64;
-        let used = sys.used_memory() as f64;
+        let total = total_kb as f64 * 1024.0;
+        let used = (total_kb - available_kb.min(total_kb)) as f64 * 1024.0;
         let percent = if total > 0.0 {
             used / total * 100.0
         } else {

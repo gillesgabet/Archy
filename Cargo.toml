@@ -1,31 +1,12 @@
 [package]
 name = "archy"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Hub local de supervision PC et de télécommande (métriques système, raccourcis clavier whitelistés) servi en HTTP sur le réseau local"
+description = "Hub local de supervision PC et de télécommande (métriques système, raccourcis clavier whitelistés, intégrations) servi en HTTP sur le réseau local — 100 % auto-développé, zéro dépendance externe"
 license = "MIT"
 
-# Épic 01 (sprint 1.1) : socle avec la bibliothèque standard seule.
-# Toute dépendance externe est ajoutée par les épics suivantes, avec justification.
+# RÈGLE ABSOLUE (épic 05) : zéro dépendance externe. Tout est implémenté
+# en interne sur la bibliothèque standard (src/http.rs, src/json.rs,
+# src/toml.rs, src/log.rs, src/collector/, src/input/).
+# Vérification avant commit : cette section doit rester vide et `cargo tree` vide.
 [dependencies]
-anyhow = "1.0.105"
-axum = "0.8.9"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
-sysinfo = "0.40.4"
-thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "signal", "process", "fs"] }
-toml = "1.2.3"
-tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
-
-[dev-dependencies]
-tower = { version = "0.5.3", features = ["util"] }
-
-[target."cfg(windows)".dependencies]
-enigo = "0.6.1"
-
-# Faux positif avec -D warnings sur une crate lib+bin+tests (anyhow/tower non utilisés partout).
-[lints.rust]
-unused_crate_dependencies = "allow"

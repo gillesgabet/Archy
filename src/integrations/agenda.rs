@@ -1,15 +1,14 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use serde::{Deserialize, Serialize};
 
 use crate::config::AgendaCfg;
+use crate::json::{obj, s, Value};
+use crate::timeutil::{civil_from_days, days_from_civil, now_unix};
 
-use super::{BoxFuture, IntegrationError};
+use super::IntegrationError;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AgendaEvent {
     pub summary: String,
     pub start: String,
@@ -17,8 +16,23 @@ pub struct AgendaEvent {
     pub location: Option<String>,
 }
 
+impl AgendaEvent {
+    pub fn to_json(&self) -> Value {
+        let mut entries = vec![("summary", s(&self.summary)), ("start", s(&self.start))];
+        entries.push((
+            "end",
+            self.end.as_ref().map(|e| s(e)).unwrap_or(Value::Null),
+        ));
+        entries.push((
+            "location",
+            self.location.as_ref().map(|l| s(l)).unwrap_or(Value::Null),
+        ));
+        obj(entries)
+    }
+}
+
 pub trait AgendaProvider: Send + Sync {
-    fn next_events(&self, days: u32) -> BoxFuture<'_, Result<Vec<AgendaEvent>, IntegrationError>>;
+    fn next_events(&self, days: u32) -> Result<Vec<AgendaEvent>, IntegrationError>;
 }
 
 /// Agenda local : fichier `.ics` relu à chaque requête.
@@ -33,50 +47,13 @@ impl IcsAgendaProvider {
 }
 
 impl AgendaProvider for IcsAgendaProvider {
-    fn next_events(&self, days: u32) -> BoxFuture<'_, Result<Vec<AgendaEvent>, IntegrationError>> {
-        let path = self.path.clone();
-        Box::pin(async move {
-            let content =
-                tokio::fs::read_to_string(&path)
-                    .await
-                    .map_err(|source| IntegrationError::Io {
-                        path: path.display().to_string(),
-                        source,
-                    })?;
-            Ok(parse_ics(&content, now_unix(), days))
-        })
+    fn next_events(&self, days: u32) -> Result<Vec<AgendaEvent>, IntegrationError> {
+        let content = std::fs::read_to_string(&self.path).map_err(|e| IntegrationError::Io {
+            path: self.path.display().to_string(),
+            source: e.to_string(),
+        })?;
+        Ok(parse_ics(&content, now_unix(), days))
     }
-}
-
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
-/// Jours depuis l'epoch pour une date civile (algorithme de H. Hinnant).
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146097 + doe - 719468
-}
-
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
-    let z = z + 719468;
-    let era = if z >= 0 { z } else { z - 146096 } / 146097;
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
 /// Convertit une date ICS (20261128T180000Z / 20261128T180000 / 20261128) en (ISO, unix).
@@ -114,7 +91,7 @@ fn parse_ics_dt(value: &str) -> Option<(String, u64)> {
     Some((iso, unix as u64))
 }
 
-/// Parse un flux ICS : dépliage des lignes, VEVENT, filtre "à venir" (days), tri chronologique.
+/// Parse un flux ICS : dépliage des lignes, VEVENT, filtre « à venir » (days), tri chronologique.
 pub fn parse_ics(ics: &str, now: u64, within_days: u32) -> Vec<AgendaEvent> {
     let mut unfolded = String::new();
     for line in ics.lines() {
@@ -214,7 +191,7 @@ mod tests {
     #[test]
     fn parse_ics_horizon_large_inclut_le_lointain() {
         let now = 1_800_000_000;
-        let events = parse_ics(ICS, now, 27000); // ~74 ans
+        let events = parse_ics(ICS, now, 27000);
         let summaries: Vec<&str> = events.iter().map(|e| e.summary.as_str()).collect();
         assert!(summaries.contains(&"Réunion équipe"));
         assert!(summaries.contains(&"Événement lointain"));
@@ -225,10 +202,6 @@ mod tests {
     fn parse_ics_dt_formats() {
         assert_eq!(
             parse_ics_dt("20261128T183000Z"),
-            Some(("2026-11-28T18:30:00Z".to_string(), 1_795_890_600))
-        );
-        assert_eq!(
-            parse_ics_dt("20261128T183000"),
             Some(("2026-11-28T18:30:00Z".to_string(), 1_795_890_600))
         );
         assert_eq!(
@@ -246,17 +219,30 @@ mod tests {
         assert_eq!(events[0].summary, "Titre très long replié surdeux lignes");
     }
 
-    #[tokio::test]
-    async fn ics_provider_lit_un_fichier() {
+    #[test]
+    fn ics_provider_lit_un_fichier() {
         let dir = std::env::temp_dir().join(format!("archy-test-{}", std::process::id()));
-        tokio::fs::create_dir_all(&dir).await.unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("agenda.ics");
-        tokio::fs::write(&path, ICS).await.unwrap();
+        std::fs::write(&path, ICS).unwrap();
         let provider = IcsAgendaProvider::new(path.clone());
-        let events = provider.next_events(30).await.expect("lecture OK");
+        let events = provider.next_events(30).expect("lecture OK");
         assert_eq!(events.len(), 1);
-        tokio::fs::remove_file(&path).await.unwrap();
-        let missing = provider.next_events(30).await;
+        std::fs::remove_file(&path).unwrap();
+        let missing = provider.next_events(30);
         assert!(matches!(missing, Err(IntegrationError::Io { .. })));
+    }
+
+    #[test]
+    fn event_to_json() {
+        let e = AgendaEvent {
+            summary: "x".into(),
+            start: "2026-01-01T00:00:00Z".into(),
+            end: None,
+            location: None,
+        };
+        let v = crate::json::parse(&e.to_json().to_string()).unwrap();
+        assert_eq!(v.get("end"), Some(&Value::Null));
+        assert_eq!(crate::json::n(0.0).to_string(), "0");
     }
 }

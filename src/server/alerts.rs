@@ -1,20 +1,15 @@
 use std::collections::HashMap;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 use crate::collector::Metric;
 use crate::config::AlertConfig;
 use crate::input::{InputExecutor, Whitelist};
+use crate::timeutil::now_unix;
 
 use super::state::{AlertEvent, AlertsState, AppState};
 
 pub const MAX_TRIGGERED: usize = 100;
-
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
 
 /// Moteur d'alertes pur (testable) : évalue les règles sur un snapshot de métriques.
 /// Une alerte ne se déclenche qu'après `for_secs` consécutifs au-dessus de `gt`,
@@ -56,12 +51,16 @@ pub fn evaluate(
                             Some(shortcut) => {
                                 if let Some(exec) = executor {
                                     if let Err(e) = exec.execute(&shortcut.action) {
-                                        tracing::warn!(shortcut = %shortcut_id, error = %e, "alerte: échec d'exécution du raccourci");
+                                        crate::log_warn!(
+                                            "shortcut={shortcut_id} error={e} alerte: échec d'exécution du raccourci"
+                                        );
                                     }
                                 }
                             }
                             None => {
-                                tracing::warn!(shortcut = %shortcut_id, "alerte: raccourci non listé, ignoré")
+                                crate::log_warn!(
+                                    "shortcut={shortcut_id} alerte: raccourci non listé, ignoré"
+                                )
                             }
                         }
                     }
@@ -77,19 +76,19 @@ pub fn evaluate(
     fired
 }
 
-/// Tâche de fond : évalue les alertes à chaque intervalle de collecte.
-pub async fn run_alerts(state: AppState) {
+/// Thread de fond : évalue les alertes à chaque intervalle de collecte.
+pub fn run_alerts(state: AppState, shutdown: Arc<AtomicBool>) {
     let interval = Duration::from_secs(state.config.collector.interval_secs.max(1));
-    loop {
-        let snapshot = state.metrics.read().await.clone();
+    while !shutdown.load(Ordering::Relaxed) {
+        let snapshot = state.metrics.read().map(|m| m.clone()).unwrap_or_default();
         let rules = state.config.alerts.clone();
         let whitelist = state.whitelist.clone();
         let executor = state.executor.clone();
         let alerts = state.alerts.clone();
-        let fired = tokio::task::spawn_blocking(move || {
+        let fired = {
             let mut guard = match alerts.lock() {
                 Ok(g) => g,
-                Err(_) => return Vec::new(),
+                Err(_) => break,
             };
             evaluate(
                 &rules,
@@ -99,20 +98,22 @@ pub async fn run_alerts(state: AppState) {
                 Some(&whitelist),
                 Some(executor.as_ref()),
             )
-        })
-        .await;
-        for event in fired.unwrap_or_default() {
-            tracing::warn!(
-                id = %event.id,
-                metric = %event.metric,
-                value = event.value,
-                gt = event.gt,
-                "alerte déclenchée"
+        };
+        for event in fired {
+            crate::log_warn!(
+                "id={} metric={} value={} gt={} alerte déclenchée",
+                event.id,
+                event.metric,
+                event.value,
+                event.gt
             );
         }
-        tokio::time::sleep(interval).await;
+        sleep(interval);
     }
 }
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 #[cfg(test)]
 mod tests {

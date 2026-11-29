@@ -1,4 +1,5 @@
-//! Sondes système (lecture passive uniquement). Une sonde = un fichier.
+//! Sondes système (lecture passive uniquement, std uniquement). Une sonde = un fichier.
+//! Linux : `/proc` + `/sys`. Windows : commandes PowerShell `Get-CimInstance` (lecture seule).
 
 pub mod battery;
 pub mod cpu;
@@ -11,20 +12,29 @@ pub mod temperature;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use serde::{Deserialize, Serialize};
 
 use crate::config::ModulesConfig;
+use crate::json::{arr, n, obj, s, Value};
+use crate::timeutil::now_unix;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Sample {
     pub label: String,
     pub value: f64,
     pub unit: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+impl Sample {
+    pub fn to_json(&self) -> Value {
+        obj(vec![
+            ("label", s(&self.label)),
+            ("value", n(self.value)),
+            ("unit", s(&self.unit)),
+        ])
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Metric {
     pub probe: String,
     pub timestamp: u64,
@@ -32,20 +42,27 @@ pub struct Metric {
 }
 
 impl Metric {
-    pub fn new(probe: &'static str, samples: Vec<Sample>) -> Metric {
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+    pub fn new(probe: &str, samples: Vec<Sample>) -> Metric {
         Metric {
             probe: probe.to_string(),
-            timestamp,
+            timestamp: now_unix(),
             samples,
         }
     }
 
     pub fn primary_value(&self) -> Option<f64> {
         self.samples.first().map(|s| s.value)
+    }
+
+    pub fn to_json(&self) -> Value {
+        obj(vec![
+            ("probe", s(&self.probe)),
+            ("timestamp", n(self.timestamp as f64)),
+            (
+                "samples",
+                arr(self.samples.iter().map(Sample::to_json).collect()),
+            ),
+        ])
     }
 }
 
@@ -128,7 +145,7 @@ impl HistoryBuffer {
 mod tests {
     use super::*;
 
-    fn metric(probe: &'static str, ts: u64, value: f64) -> Metric {
+    fn metric(probe: &str, ts: u64, value: f64) -> Metric {
         Metric {
             probe: probe.to_string(),
             timestamp: ts,
@@ -184,5 +201,22 @@ mod tests {
         let probes = build_probes(&modules);
         let names: Vec<&str> = probes.iter().map(|p| p.name()).collect();
         assert_eq!(names, vec!["cpu", "ram"]);
+    }
+
+    #[test]
+    fn metric_to_json_roundtrip() {
+        let m = metric("cpu", 42, 12.5);
+        let v = m.to_json();
+        let parsed = crate::json::parse(&v.to_string()).unwrap();
+        assert_eq!(parsed.get("probe").and_then(Value::as_str), Some("cpu"));
+        assert_eq!(
+            parsed
+                .get("samples")
+                .and_then(Value::as_array)
+                .and_then(|a| a.first())
+                .and_then(|s| s.get("value"))
+                .and_then(Value::as_f64),
+            Some(12.5)
+        );
     }
 }

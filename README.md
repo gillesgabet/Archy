@@ -1,5 +1,7 @@
 # Archy
 
+> **RÈGLE ABSOLUE : zéro dépendance externe.** Tout est auto-développé sur la bibliothèque standard Rust (`std`) uniquement — `Cargo.toml` ne déclare aucune dépendance. Serveur HTTP, JSON, TOML, journalisation, sondes système et injection clavier sont des modules internes (`src/http.rs`, `src/json.rs`, `src/toml.rs`, `src/log.rs`, `src/collector/`, `src/input/`).
+
 Hub local en Rust exécuté sur un PC qui collecte des métriques système (CPU, GPU, RAM, disques, températures, réseau, batterie, processus), simule des raccourcis clavier **uniquement depuis une liste blanche déclarée en configuration**, relaie un assistant IA et des intégrations (météo, agenda, tâches), et sert une interface web légère consultée depuis un téléphone Android 6.0 (navigateur uniquement, aucune application native).
 
 Le téléphone, connecté en USB ou au WI-FI domestique, agit comme tableau de bord et télécommande.

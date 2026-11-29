@@ -2,6 +2,8 @@ use std::process::Command;
 
 use super::{Metric, Probe, Sample};
 
+/// Sonde GPU (lecture seule) : `lspci` (Linux) / `Win32_VideoController` (Windows),
+/// utilisation via `nvidia-smi` si présent.
 pub struct GpuProbe;
 
 impl GpuProbe {

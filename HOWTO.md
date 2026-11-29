@@ -1,8 +1,11 @@
 # HOWTO — Guide de contribution
 
+> **RÈGLE ABSOLUE : zéro dépendance externe.** Aucune crate ne doit être ajoutée à `Cargo.toml` (`[dependencies]`, `[target...]`, `[dev-dependencies]` tous vides), même « standard » ou justifiée. HTTP, JSON, TOML, log, erreurs, sondes et injection clavier : modules internes uniquement (`src/`). Vérification avant chaque commit : `grep -A3 '^\[dependencies\]' Cargo.toml` → section vide, et `cargo tree` → vide.
+
 ## Règle de base
 
 - Une fonctionnalité = un commit.
+- **Zéro dépendance externe** : aucun `cargo add`, aucune crate externe. Si une fonctionnalité semble nécessiter une crate, elle est auto-développée dans `src/`.
 - Avant chaque commit, exécuter systématiquement :
 
 ```bash
@@ -13,7 +16,7 @@ cargo fmt --check
 
 - `cargo fmt` et `cargo clippy` doivent passer **sans avertissement** avant tout commit.
 - Pas de `println!` en production (utiliser `tracing`) ; aucun `unwrap()` hors des tests.
-- Toute nouvelle dépendance doit être justifiée dans le message de commit.
+- Toute tentative d'ajout de dépendance externe est un blocage de merge (règle absolue, voir AGENTS.md).
 
 ## Skill RUST (installé dans l'épic 01, sprint 1.3)
 

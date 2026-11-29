@@ -1,22 +1,32 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
-
-use serde::{Deserialize, Serialize};
-use tokio::sync::RwLock;
 
 use crate::collector::{HistoryBuffer, Metric, Probe};
 use crate::config::Config;
 use crate::input::{InputExecutor, Whitelist};
 use crate::integrations::{build_integrations, Integrations};
+use crate::json::{n, obj, s, Value};
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AlertEvent {
     pub id: String,
     pub metric: String,
     pub value: f64,
     pub gt: f64,
     pub triggered_at: u64,
+}
+
+impl AlertEvent {
+    pub fn to_json(&self) -> Value {
+        obj(vec![
+            ("id", s(&self.id)),
+            ("metric", s(&self.metric)),
+            ("value", n(self.value)),
+            ("gt", n(self.gt)),
+            ("triggered_at", n(self.triggered_at as f64)),
+        ])
+    }
 }
 
 #[derive(Debug, Default)]
@@ -59,25 +69,16 @@ impl AppState {
         }
     }
 
-    /// Un cycle de collecte : chaque sonde est interrogée hors du runtime async.
-    pub async fn collect_once(&self) {
-        let mut set = tokio::task::JoinSet::new();
-        for probe in self.probes.iter() {
-            let probe = Arc::clone(probe);
-            set.spawn_blocking(move || probe.poll());
-        }
-        let mut results: Vec<Metric> = Vec::new();
-        while let Some(res) = set.join_next().await {
-            if let Ok(metric) = res {
-                results.push(metric);
-            }
-        }
+    /// Un cycle de collecte (bloquant : appelé depuis le thread de collecte dédié).
+    pub fn collect_once(&self) {
+        let mut results: Vec<Metric> = self.probes.iter().map(|p| p.poll()).collect();
         results.sort_by(|a, b| a.probe.cmp(&b.probe));
-        let mut metrics = self.metrics.write().await;
-        if let Ok(mut history) = self.history.lock() {
-            for metric in results {
-                history.push(metric.clone());
-                metrics.insert(metric.probe.clone(), metric);
+        if let Ok(mut metrics) = self.metrics.write() {
+            if let Ok(mut history) = self.history.lock() {
+                for metric in results {
+                    history.push(metric.clone());
+                    metrics.insert(metric.probe.clone(), metric);
+                }
             }
         }
     }
