@@ -1,59 +1,59 @@
 pub mod schema;
 
 use std::collections::HashSet;
+use std::fmt;
 use std::net::IpAddr;
 use std::path::Path;
-
-use thiserror::Error;
+use std::str::FromStr;
 
 use crate::input::shortcut::Action;
+use crate::toml::{self, Toml};
 
 pub use schema::{
     AgendaCfg, AlertConfig, AssistantCfg, CollectorConfig, Config, InputConfig, IntegrationsConfig,
     ModulesConfig, ServerConfig, ShortcutConfig, TasksCfg, WeatherCfg,
 };
 
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ConfigError {
-    #[error("lecture du fichier de configuration {path}: {source}")]
     Io {
         path: String,
-        source: std::io::Error,
+        source: String,
     },
-    #[error("TOML invalide: {0}")]
-    Toml(#[from] toml::de::Error),
-    #[error("IP d'écoute invalide ou wildcard interdite (0.0.0.0 / ::): {0}")]
+    Toml(String),
+    MissingField(String),
+    BadType {
+        field: String,
+        attendu: String,
+    },
     ListenIp(String),
-    #[error("port invalide: {0}")]
     Port(u16),
-    #[error("jeton d'authentification vide")]
     EmptyToken,
-    #[error("interval_secs doit être >= 1 (valeur: {0})")]
     Interval(u64),
-    #[error("ring_buffer_hours doit être >= 1 (valeur: {0})")]
     RingBufferHours(u64),
-    #[error("raccourci '{id}': action inconnue '{action}'")]
-    UnknownAction { id: String, action: String },
-    #[error("raccourci '{0}': id vide ou doublon")]
+    UnknownAction {
+        id: String,
+        action: String,
+    },
     DuplicateOrEmptyId(String),
-    #[error("raccourci '{0}': profil vide")]
     EmptyProfile(String),
-    #[error("alerte: metric vide")]
     EmptyAlertMetric,
-    #[error("alerte sur '{metric}': for_secs doit être >= 1")]
-    AlertForSecs { metric: String },
-    #[error("alerte sur '{0}': seuil gt non fini")]
+    AlertForSecs {
+        metric: String,
+    },
     AlertGtNotFinite(String),
-    #[error("alerte sur '{metric}': raccourci '{shortcut}' non déclaré dans [input.shortcuts]")]
-    AlertUnknownShortcut { metric: String, shortcut: String },
-    #[error("intégration '{integration}': fournisseur inconnu '{provider}'")]
+    AlertUnknownShortcut {
+        metric: String,
+        shortcut: String,
+    },
     UnknownProvider {
         integration: String,
         provider: String,
     },
-    #[error("intégration '{integration}': paramètre '{param}' requis quand enabled=true")]
-    MissingParam { integration: String, param: String },
-    #[error("intégration '{integration}': paramètre '{param}' invalide ({reason})")]
+    MissingParam {
+        integration: String,
+        param: String,
+    },
     InvalidParam {
         integration: String,
         param: String,
@@ -61,24 +61,291 @@ pub enum ConfigError {
     },
 }
 
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ConfigError::Io { path, source } => {
+                write!(f, "lecture du fichier de configuration {path}: {source}")
+            }
+            ConfigError::Toml(m) => write!(f, "TOML invalide: {m}"),
+            ConfigError::MissingField(m) => write!(f, "champ requis manquant: {m}"),
+            ConfigError::BadType { field, attendu } => {
+                write!(f, "champ '{field}': type attendu {attendu}")
+            }
+            ConfigError::ListenIp(ip) => write!(
+                f,
+                "IP d'écoute invalide ou wildcard interdite (0.0.0.0 / ::): {ip}"
+            ),
+            ConfigError::Port(p) => write!(f, "port invalide: {p}"),
+            ConfigError::EmptyToken => write!(f, "jeton d'authentification vide"),
+            ConfigError::Interval(v) => write!(f, "interval_secs doit être >= 1 (valeur: {v})"),
+            ConfigError::RingBufferHours(v) => {
+                write!(f, "ring_buffer_hours doit être >= 1 (valeur: {v})")
+            }
+            ConfigError::UnknownAction { id, action } => {
+                write!(f, "raccourci '{id}': action inconnue '{action}'")
+            }
+            ConfigError::DuplicateOrEmptyId(id) => {
+                write!(f, "raccourci '{id}': id vide ou doublon")
+            }
+            ConfigError::EmptyProfile(id) => write!(f, "raccourci '{id}': profil vide"),
+            ConfigError::EmptyAlertMetric => write!(f, "alerte: metric vide"),
+            ConfigError::AlertForSecs { metric } => {
+                write!(f, "alerte sur '{metric}': for_secs doit être >= 1")
+            }
+            ConfigError::AlertGtNotFinite(m) => write!(f, "alerte sur '{m}': seuil gt non fini"),
+            ConfigError::AlertUnknownShortcut { metric, shortcut } => {
+                write!(f, "alerte sur '{metric}': raccourci '{shortcut}' non déclaré dans [input.shortcuts]")
+            }
+            ConfigError::UnknownProvider {
+                integration,
+                provider,
+            } => {
+                write!(
+                    f,
+                    "intégration '{integration}': fournisseur inconnu '{provider}'"
+                )
+            }
+            ConfigError::MissingParam { integration, param } => {
+                write!(
+                    f,
+                    "intégration '{integration}': paramètre '{param}' requis quand enabled=true"
+                )
+            }
+            ConfigError::InvalidParam {
+                integration,
+                param,
+                reason,
+            } => {
+                write!(
+                    f,
+                    "intégration '{integration}': paramètre '{param}' invalide ({reason})"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
 impl Config {
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
-        let content = std::fs::read_to_string(path).map_err(|source| ConfigError::Io {
+        let content = std::fs::read_to_string(path).map_err(|e| ConfigError::Io {
             path: path.display().to_string(),
-            source,
+            source: e.to_string(),
         })?;
         content.parse()
     }
 }
 
-impl std::str::FromStr for Config {
+impl FromStr for Config {
     type Err = ConfigError;
 
     fn from_str(content: &str) -> Result<Self, ConfigError> {
-        let config: Config = toml::from_str(content)?;
+        let root = toml::parse(content).map_err(|e| ConfigError::Toml(e.to_string()))?;
+        let config = from_toml(&root)?;
         validate(&config)?;
         Ok(config)
     }
+}
+
+fn req_str(root: &Toml, path: &str) -> Result<String, ConfigError> {
+    root.get(path)
+        .and_then(Toml::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| ConfigError::MissingField(path.to_string()))
+}
+
+fn opt_str(root: &Toml, path: &str) -> Option<String> {
+    root.get(path).and_then(Toml::as_str).map(str::to_string)
+}
+
+fn req_int(root: &Toml, path: &str) -> Result<i64, ConfigError> {
+    root.get(path)
+        .and_then(Toml::as_int)
+        .ok_or_else(|| ConfigError::MissingField(path.to_string()))
+}
+
+fn req_u64(root: &Toml, path: &str) -> Result<u64, ConfigError> {
+    let v = req_int(root, path)?;
+    u64::try_from(v).map_err(|_| ConfigError::BadType {
+        field: path.to_string(),
+        attendu: "entier positif".to_string(),
+    })
+}
+
+fn bool_or(root: &Toml, path: &str, default: bool) -> Result<bool, ConfigError> {
+    match root.get(path) {
+        Some(t) => t.as_bool().ok_or_else(|| ConfigError::BadType {
+            field: path.to_string(),
+            attendu: "booléen".to_string(),
+        }),
+        None => Ok(default),
+    }
+}
+
+fn from_toml(root: &Toml) -> Result<Config, ConfigError> {
+    let server = ServerConfig {
+        listen_ip: req_str(root, "server.listen_ip")?,
+        port: u16::try_from(req_int(root, "server.port")?).map_err(|_| ConfigError::BadType {
+            field: "server.port".to_string(),
+            attendu: "entier 1-65535".to_string(),
+        })?,
+        token: req_str(root, "server.token")?,
+        web_dir: opt_str(root, "server.web_dir").unwrap_or_else(|| "web".to_string()),
+    };
+    let collector = CollectorConfig {
+        interval_secs: req_u64(root, "collector.interval_secs")?,
+        ring_buffer_hours: match root.get("collector.ring_buffer_hours") {
+            Some(t) => u64::try_from(t.as_int().ok_or_else(|| ConfigError::BadType {
+                field: "collector.ring_buffer_hours".to_string(),
+                attendu: "entier positif".to_string(),
+            })?)
+            .map_err(|_| ConfigError::BadType {
+                field: "collector.ring_buffer_hours".to_string(),
+                attendu: "entier positif".to_string(),
+            })?,
+            None => 24,
+        },
+    };
+    let modules = ModulesConfig {
+        cpu: bool_or(root, "modules.cpu", true)?,
+        ram: bool_or(root, "modules.ram", true)?,
+        gpu: bool_or(root, "modules.gpu", true)?,
+        disk: bool_or(root, "modules.disk", true)?,
+        temperature: bool_or(root, "modules.temperature", true)?,
+        network: bool_or(root, "modules.network", true)?,
+        battery: bool_or(root, "modules.battery", true)?,
+        process: bool_or(root, "modules.process", true)?,
+    };
+    let mut shortcuts = Vec::new();
+    if let Some(Toml::Array(items)) = root.get("input.shortcuts") {
+        for item in items {
+            shortcuts.push(ShortcutConfig {
+                id: item
+                    .get("id")
+                    .and_then(Toml::as_str)
+                    .ok_or_else(|| ConfigError::MissingField("input.shortcuts[].id".to_string()))?
+                    .to_string(),
+                profile: item
+                    .get("profile")
+                    .and_then(Toml::as_str)
+                    .ok_or_else(|| {
+                        ConfigError::MissingField("input.shortcuts[].profile".to_string())
+                    })?
+                    .to_string(),
+                action: item
+                    .get("action")
+                    .and_then(Toml::as_str)
+                    .ok_or_else(|| {
+                        ConfigError::MissingField("input.shortcuts[].action".to_string())
+                    })?
+                    .to_string(),
+            });
+        }
+    }
+    let mut alerts = Vec::new();
+    if let Some(Toml::Array(items)) = root.get("alerts") {
+        for item in items {
+            alerts.push(AlertConfig {
+                metric: item
+                    .get("metric")
+                    .and_then(Toml::as_str)
+                    .ok_or_else(|| ConfigError::MissingField("alerts[].metric".to_string()))?
+                    .to_string(),
+                gt: item
+                    .get("gt")
+                    .and_then(Toml::as_float)
+                    .ok_or_else(|| ConfigError::MissingField("alerts[].gt".to_string()))?,
+                for_secs: u64::try_from(
+                    item.get("for_secs").and_then(Toml::as_int).ok_or_else(|| {
+                        ConfigError::MissingField("alerts[].for_secs".to_string())
+                    })?,
+                )
+                .map_err(|_| ConfigError::BadType {
+                    field: "alerts[].for_secs".to_string(),
+                    attendu: "entier positif".to_string(),
+                })?,
+                notify: item.get("notify").and_then(Toml::as_bool).unwrap_or(false),
+                shortcut: item
+                    .get("shortcut")
+                    .and_then(Toml::as_str)
+                    .map(str::to_string),
+            });
+        }
+    }
+    let weather = {
+        let w = root.get("integrations.weather");
+        WeatherCfg {
+            enabled: w
+                .map(|t| bool_or(t, "enabled", false))
+                .transpose()?
+                .unwrap_or(false),
+            provider: w
+                .and_then(|t| opt_str(t, "provider"))
+                .unwrap_or_else(|| "open-meteo".to_string()),
+            latitude: w.and_then(|t| t.get("latitude")).and_then(Toml::as_float),
+            longitude: w.and_then(|t| t.get("longitude")).and_then(Toml::as_float),
+        }
+    };
+    let agenda = {
+        let a = root.get("integrations.agenda");
+        AgendaCfg {
+            enabled: a
+                .map(|t| bool_or(t, "enabled", false))
+                .transpose()?
+                .unwrap_or(false),
+            ics_path: a.and_then(|t| opt_str(t, "ics_path")),
+        }
+    };
+    let tasks = {
+        let t = root.get("integrations.tasks");
+        TasksCfg {
+            enabled: t
+                .map(|x| bool_or(x, "enabled", false))
+                .transpose()?
+                .unwrap_or(false),
+            path: t.and_then(|x| opt_str(x, "path")),
+        }
+    };
+    let assistant = {
+        let a = root.get("integrations.assistant");
+        AssistantCfg {
+            enabled: a
+                .map(|t| bool_or(t, "enabled", false))
+                .transpose()?
+                .unwrap_or(false),
+            provider: a
+                .and_then(|t| opt_str(t, "provider"))
+                .unwrap_or_else(|| "stub".to_string()),
+            endpoint: a.and_then(|t| opt_str(t, "endpoint")),
+            model: a.and_then(|t| opt_str(t, "model")),
+            api_key_env: a.and_then(|t| opt_str(t, "api_key_env")),
+            max_prompt_chars: a
+                .and_then(|t| t.get("max_prompt_chars"))
+                .and_then(Toml::as_int)
+                .and_then(|v| usize::try_from(v).ok())
+                .unwrap_or(2000),
+            timeout_secs: a
+                .and_then(|t| t.get("timeout_secs"))
+                .and_then(Toml::as_int)
+                .and_then(|v| u64::try_from(v).ok())
+                .unwrap_or(30),
+        }
+    };
+    Ok(Config {
+        server,
+        collector,
+        modules,
+        input: InputConfig { shortcuts },
+        alerts,
+        integrations: IntegrationsConfig {
+            weather,
+            agenda,
+            tasks,
+            assistant,
+        },
+    })
 }
 
 pub fn validate(config: &Config) -> Result<(), ConfigError> {
@@ -144,7 +411,7 @@ pub fn validate(config: &Config) -> Result<(), ConfigError> {
     Ok(())
 }
 
-fn validate_integrations(config: &schema::IntegrationsConfig) -> Result<(), ConfigError> {
+fn validate_integrations(config: &IntegrationsConfig) -> Result<(), ConfigError> {
     let w = &config.weather;
     if w.enabled {
         match w.provider.as_str() {
@@ -237,7 +504,6 @@ fn validate_integrations(config: &schema::IntegrationsConfig) -> Result<(), Conf
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::str::FromStr;
 
     const BASE: &str = r#"
 [server]
@@ -394,7 +660,6 @@ api_key_env = "ARCHY_ASSIST_API_KEY"
 
     #[test]
     fn config_sans_integrations_est_valide_tout_desactive() {
-        // BASE ne contient pas de section [integrations] : tout est désactivé par défaut.
         let config = Config::from_str(BASE).expect("valide");
         assert!(!config.integrations.weather.enabled);
         assert!(!config.integrations.assistant.enabled);
@@ -404,6 +669,7 @@ api_key_env = "ARCHY_ASSIST_API_KEY"
     fn default_toml_du_depot_est_valide() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/config/default.toml");
         let config = Config::load(Path::new(path)).expect("config/default.toml doit être valide");
-        assert!(!config.input.shortcuts.is_empty());
+        assert_eq!(config.input.shortcuts.len(), 19);
+        assert!(config.integrations.weather.enabled);
     }
 }

@@ -1,5 +1,10 @@
 pub mod collector;
 pub mod config;
+pub mod http;
 pub mod input;
 pub mod integrations;
+pub mod json;
+pub mod log;
 pub mod server;
+pub mod timeutil;
+pub mod toml;

@@ -1,11 +1,6 @@
 use std::path::Path;
 
-use axum::{
-    body::Body,
-    extract::State,
-    http::{header, StatusCode, Uri},
-    response::{IntoResponse, Response},
-};
+use crate::http::{Request, Response};
 
 use super::state::AppState;
 
@@ -19,26 +14,22 @@ fn content_type(file: &str) -> &'static str {
 }
 
 /// Sert les fichiers statiques de `web/` via une liste blanche de noms (pas de path traversal).
-pub async fn serve_static(State(state): State<AppState>, uri: Uri) -> Response {
-    let file = match uri.path() {
+pub fn serve_static(req: &Request, state: &AppState) -> Response {
+    let file = match req.path.as_str() {
         "/" | "/index.html" => "index.html",
         "/app.js" => "app.js",
         "/style.css" => "style.css",
-        _ => {
-            return (StatusCode::NOT_FOUND, Body::from("not found")).into_response();
-        }
+        _ => return Response::text(404, "text/plain", "not found"),
     };
     let full = Path::new(&state.config.server.web_dir).join(file);
-    match tokio::fs::read(&full).await {
-        Ok(bytes) => (
-            StatusCode::OK,
-            [(header::CONTENT_TYPE, content_type(file))],
-            bytes,
-        )
-            .into_response(),
+    match std::fs::read(&full) {
+        Ok(bytes) => Response::bytes(200, content_type(file), bytes),
         Err(e) => {
-            tracing::warn!(path = %full.display(), error = %e, "fichier statique introuvable");
-            (StatusCode::NOT_FOUND, Body::from("not found")).into_response()
+            crate::log_warn!(
+                "path={} error={e} fichier statique introuvable",
+                full.display()
+            );
+            Response::text(404, "text/plain", "not found")
         }
     }
 }

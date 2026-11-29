@@ -1,5 +1,7 @@
 # HELPBOOK — Guide utilisateur / FAQ (squelette)
 
+> **Projet 100 % auto-développé** : zéro dépendance externe, `std` uniquement (voir `AGENTS.md`).
+
 ## Comment se connecter depuis le téléphone ?
 
 1. Le PC hub exécute `archy` avec `config/default.toml`.

@@ -1,15 +1,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde::Deserialize;
-
 use crate::config::AssistantCfg;
+use crate::http;
+use crate::json::{arr, n, obj, parse, s, Value};
 
-use super::{BoxFuture, IntegrationError};
+use super::IntegrationError;
 
 pub trait AssistantProvider: Send + Sync {
     fn name(&self) -> &'static str;
-    fn ask<'a>(&'a self, prompt: &'a str) -> BoxFuture<'a, Result<String, IntegrationError>>;
+    fn ask(&self, prompt: &str) -> Result<String, IntegrationError>;
 }
 
 /// Assistant local de démo/test : renvoie le prompt tronqué (aucun appel réseau).
@@ -20,51 +20,45 @@ impl AssistantProvider for StubAssistant {
         "stub"
     }
 
-    fn ask<'a>(&'a self, prompt: &'a str) -> BoxFuture<'a, Result<String, IntegrationError>> {
-        let reply = format!(
+    fn ask(&self, prompt: &str) -> Result<String, IntegrationError> {
+        Ok(format!(
             "[assistant stub] {}",
             prompt.chars().take(500).collect::<String>()
-        );
-        Box::pin(async move { Ok(reply) })
+        ))
     }
 }
 
-#[derive(Debug, Deserialize)]
-struct ChatReply {
-    choices: Vec<ChatChoice>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ChatChoice {
-    message: ChatMessage,
-}
-
-#[derive(Debug, Deserialize)]
-struct ChatMessage {
-    content: String,
-}
-
-/// Parse une réponse "chat completions" (fonction pure, testable hors réseau).
+/// Parse une réponse « chat completions » (fonction pure, testable hors réseau).
 pub fn parse_chat_reply(body: &str) -> Result<String, IntegrationError> {
-    let parsed: ChatReply = serde_json::from_str(body)
+    let v = parse(body)
         .map_err(|e| IntegrationError::InvalidResponse("assistant".to_string(), e.to_string()))?;
-    parsed
-        .choices
-        .into_iter()
-        .next()
-        .map(|c| c.message.content)
+    let choices = v.get("choices").and_then(Value::as_array).ok_or_else(|| {
+        IntegrationError::InvalidResponse(
+            "assistant".to_string(),
+            "champ 'choices' absent".to_string(),
+        )
+    })?;
+    choices
+        .first()
+        .and_then(|c| c.get("message"))
+        .and_then(|m| m.get("content"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
         .ok_or_else(|| {
-            IntegrationError::InvalidResponse("assistant".to_string(), "choices vide".to_string())
+            IntegrationError::InvalidResponse(
+                "assistant".to_string(),
+                "choices[0].message.content absent".to_string(),
+            )
         })
 }
 
-/// Relais vers une API « chat completions » compatible OpenAI.
+/// Relais vers une API « chat completions » compatible OpenAI, via le client HTTP interne.
 /// La clé est lue dans une variable d'environnement (jamais dans le TOML ni les logs).
 pub struct HttpAssistant {
-    client: reqwest::Client,
     endpoint: String,
     model: String,
     api_key: Option<String>,
+    timeout: Duration,
 }
 
 impl HttpAssistant {
@@ -73,20 +67,13 @@ impl HttpAssistant {
             .ok()
             .filter(|k| !k.trim().is_empty());
         if api_key.is_none() {
-            tracing::warn!(
-                env = api_key_env,
-                "clé API assistant absente de l'environnement"
-            );
+            crate::log_warn!("env={api_key_env} clé API assistant absente de l'environnement");
         }
-        let client = reqwest::Client::builder()
-            .timeout(timeout)
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
         HttpAssistant {
-            client,
             endpoint: endpoint.to_string(),
             model: model.to_string(),
             api_key,
+            timeout,
         }
     }
 }
@@ -96,33 +83,31 @@ impl AssistantProvider for HttpAssistant {
         "openai-compatible"
     }
 
-    fn ask<'a>(&'a self, prompt: &'a str) -> BoxFuture<'a, Result<String, IntegrationError>> {
-        Box::pin(async move {
-            let Some(key) = &self.api_key else {
-                return Err(IntegrationError::NotConfigured);
-            };
-            let body = serde_json::json!({
-                "model": self.model,
-                "messages": [{ "role": "user", "content": prompt }],
-                "max_tokens": 512,
-            });
-            let response = self
-                .client
-                .post(&self.endpoint)
-                .bearer_auth(key)
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| IntegrationError::Unavailable(self.name().to_string(), e.to_string()))?
-                .error_for_status()
-                .map_err(|e| {
-                    IntegrationError::Unavailable(self.name().to_string(), e.to_string())
-                })?;
-            let text = response.text().await.map_err(|e| {
-                IntegrationError::Unavailable(self.name().to_string(), e.to_string())
-            })?;
-            parse_chat_reply(&text)
-        })
+    fn ask(&self, prompt: &str) -> Result<String, IntegrationError> {
+        let Some(key) = &self.api_key else {
+            return Err(IntegrationError::NotConfigured);
+        };
+        let body = obj(vec![
+            ("model", s(&self.model)),
+            (
+                "messages",
+                arr(vec![obj(vec![("role", s("user")), ("content", s(prompt))])]),
+            ),
+            ("max_tokens", n(512.0)),
+        ])
+        .to_string();
+        let response = http::http_request(
+            "POST",
+            &self.endpoint,
+            &[
+                ("Content-Type", "application/json"),
+                ("Authorization", &format!("Bearer {key}")),
+            ],
+            Some(&body),
+            self.timeout,
+        )
+        .map_err(|e| IntegrationError::Unavailable(self.name().to_string(), e.to_string()))?;
+        parse_chat_reply(&response)
     }
 }
 
@@ -151,9 +136,9 @@ pub fn build_assistant(cfg: &AssistantCfg) -> Option<Arc<dyn AssistantProvider>>
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn stub_assistant_renvoie_le_prompt() {
-        let reply = StubAssistant.ask("bonjour").await.expect("réponse");
+    #[test]
+    fn stub_assistant_renvoie_le_prompt() {
+        let reply = StubAssistant.ask("bonjour").expect("réponse");
         assert!(reply.contains("bonjour"));
         assert!(reply.contains("stub"));
     }
@@ -165,7 +150,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_chat_reply_choices_vide() {
+    fn parse_chat_reply_invalide() {
         assert!(matches!(
             parse_chat_reply(r#"{"choices":[]}"#),
             Err(IntegrationError::InvalidResponse(_, _))
@@ -176,8 +161,8 @@ mod tests {
         ));
     }
 
-    #[tokio::test]
-    async fn http_assistant_sans_cle_est_non_configure() {
+    #[test]
+    fn http_assistant_sans_cle_est_non_configure() {
         let assistant = HttpAssistant::new(
             "https://example.invalid/v1/chat",
             "model",
@@ -185,7 +170,7 @@ mod tests {
             Duration::from_secs(1),
         );
         assert!(matches!(
-            assistant.ask("test").await,
+            assistant.ask("test"),
             Err(IntegrationError::NotConfigured)
         ));
     }

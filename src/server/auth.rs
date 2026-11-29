@@ -1,11 +1,4 @@
-use axum::{
-    extract::{Request, State},
-    http::{header::AUTHORIZATION, StatusCode},
-    middleware::Next,
-    response::{IntoResponse, Response},
-    Json,
-};
-use serde_json::json;
+use crate::http::{Request, Response};
 
 use super::state::AppState;
 
@@ -23,45 +16,30 @@ pub fn tokens_equal(a: &str, b: &str) -> bool {
 }
 
 fn extract_token(request: &Request) -> Option<String> {
-    if let Some(value) = request
-        .headers()
-        .get(AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-    {
+    if let Some(value) = request.header("authorization") {
         if let Some(token) = value.strip_prefix("Bearer ") {
             return Some(token.trim().to_string());
         }
     }
-    let query = request.uri().query()?;
-    for pair in query.split('&') {
-        if let Some((key, value)) = pair.split_once('=') {
-            if key == "token" && !value.is_empty() {
-                return Some(value.to_string());
-            }
-        }
-    }
-    None
+    request.query_param("token").map(str::to_string)
 }
 
-/// Middleware appliqué à toutes les routes, y compris les statiques :
-/// header `Authorization: Bearer <token>` ou query `?token=...` (fichiers statiques, EventSource).
-pub async fn auth_middleware(
-    State(state): State<AppState>,
-    request: Request,
-    next: Next,
-) -> Response {
-    let token_ok = extract_token(&request)
+/// Vérifie le jeton sur toutes les routes (header `Authorization: Bearer <token>` ou query `?token=...`).
+pub fn check_auth(state: &AppState, request: &Request) -> Option<Response> {
+    let ok = extract_token(request)
         .map(|t| tokens_equal(&t, &state.config.server.token))
         .unwrap_or(false);
-    if token_ok {
-        next.run(request).await
+    if ok {
+        None
     } else {
-        tracing::warn!(uri = %request.uri(), "requête rejetée: jeton manquant ou invalide");
-        (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "error": "unauthorized" })),
-        )
-            .into_response()
+        crate::log_warn!(
+            "uri={} requête rejetée: jeton manquant ou invalide",
+            request.path
+        );
+        Some(Response::json(
+            401,
+            &crate::json::obj(vec![("error", crate::json::s("unauthorized"))]),
+        ))
     }
 }
 

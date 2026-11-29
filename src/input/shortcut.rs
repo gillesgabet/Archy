@@ -1,13 +1,11 @@
 use std::collections::HashMap;
 
-use serde::{Deserialize, Serialize};
-
 use crate::config::ShortcutConfig;
+use crate::json::{arr, obj, s, Value};
 
 /// Actions sûres exécutables par injection clavier.
 /// Seules ces actions peuvent apparaître dans la liste blanche.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     MediaPlayPause,
     MediaNext,
@@ -105,11 +103,21 @@ impl Action {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct Shortcut {
     pub id: String,
     pub profile: String,
     pub action: Action,
+}
+
+impl Shortcut {
+    pub fn to_json(&self) -> Value {
+        obj(vec![
+            ("id", s(&self.id)),
+            ("profile", s(&self.profile)),
+            ("action", s(self.action.name())),
+        ])
+    }
 }
 
 /// Liste blanche des raccourcis : le client ne peut envoyer qu'une clé déclarée ici.
@@ -144,6 +152,13 @@ impl Whitelist {
         let mut list: Vec<&Shortcut> = self.shortcuts.values().collect();
         list.sort_by(|a, b| a.profile.cmp(&b.profile).then(a.id.cmp(&b.id)));
         list
+    }
+
+    pub fn to_json(&self) -> Value {
+        obj(vec![(
+            "shortcuts",
+            arr(self.all().into_iter().map(|s| s.to_json()).collect()),
+        )])
     }
 
     pub fn len(&self) -> usize {

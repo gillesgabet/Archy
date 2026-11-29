@@ -1,33 +1,37 @@
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use archy::config::Config;
 use archy::server::{self, state::AppState};
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .init();
+fn main() {
+    archy::log::init_from_env();
 
     let config_path = parse_config_path();
     let config = match Config::load(&config_path) {
         Ok(config) => config,
         Err(e) => {
-            tracing::error!(path = %config_path.display(), error = %e, "configuration invalide, démarrage refusé");
+            archy::log_error!(
+                "path={} error={e} configuration invalide, démarrage refusé",
+                config_path.display()
+            );
             std::process::exit(2);
         }
     };
-    tracing::info!(
-        path = %config_path.display(),
-        listen = %format!("{}:{}", config.server.listen_ip, config.server.port),
-        "configuration chargée"
+    archy::log_info!(
+        "path={} listen={}:{} configuration chargée",
+        config_path.display(),
+        config.server.listen_ip,
+        config.server.port
     );
 
     let state = AppState::new(config);
-    server::run(state).await.map_err(anyhow::Error::from)
+    let shutdown = Arc::new(AtomicBool::new(false));
+    if let Err(e) = server::run(state, shutdown) {
+        archy::log_error!("error={e} arrêt du serveur");
+        std::process::exit(1);
+    }
 }
 
 fn parse_config_path() -> PathBuf {

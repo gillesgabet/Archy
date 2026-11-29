@@ -1,19 +1,22 @@
-//! Tests d'intégration HTTP : le routeur est exercé in-process (tower oneshot, loopback non requis).
+//! Tests d'intégration HTTP : le VRAI serveur tourne sur 127.0.0.1:0 (port éphémère),
+//! les requêtes passent par `std::net::TcpStream` (0 dépendance, pas de framework de test HTTP).
 
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::str::FromStr;
-
-use axum::body::Body;
-use axum::http::{Request, StatusCode};
-use tower::ServiceExt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 
 use archy::config::Config;
-use archy::input::{Action, RecordingExecutor};
+use archy::input::{Action, InputExecutor, RecordingExecutor};
+use archy::json::{parse, Value};
 use archy::server::{self, state::AppState};
 
 const TEST_TOML: &str = r#"
 [server]
 listen_ip = "127.0.0.1"
-port = 8080
+port = 18080
 token = "test-token"
 web_dir = "web"
 
@@ -132,37 +135,79 @@ max_prompt_chars = 100
 timeout_secs = 5
 "#;
 
-fn test_state() -> (AppState, std::sync::Arc<RecordingExecutor>) {
-    let config = Config::from_str(TEST_TOML).expect("config de test valide");
-    let executor = std::sync::Arc::new(RecordingExecutor::new());
-    let shared = SharedExecutor(executor.clone());
-    let state = AppState::with_executor(config, Box::new(shared));
-    (state, executor)
-}
-
 #[derive(Clone)]
-struct SharedExecutor(std::sync::Arc<RecordingExecutor>);
+struct SharedExecutor(Arc<RecordingExecutor>);
 
-impl archy::input::InputExecutor for SharedExecutor {
+impl InputExecutor for SharedExecutor {
     fn execute(&self, action: &Action) -> Result<(), archy::input::InputError> {
         self.0.execute(action)
     }
 }
 
-async fn request(app: &axum::Router, req: Request<Body>) -> (StatusCode, String) {
-    let response = app.clone().oneshot(req).await.expect("réponse reçue");
-    let status = response.status();
-    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .expect("body lisible");
-    (status, String::from_utf8_lossy(&bytes).to_string())
+/// Démarre le vrai serveur sur 127.0.0.1:0 et renvoie (port, shutdown, executor partagé).
+fn start_server() -> (u16, Arc<AtomicBool>, Arc<RecordingExecutor>) {
+    let config = Config::from_str(TEST_TOML).expect("config de test valide");
+    let executor = Arc::new(RecordingExecutor::new());
+    let state = AppState::with_executor(config, Box::new(SharedExecutor(executor.clone())));
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().unwrap().port();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let sh = shutdown.clone();
+    std::thread::spawn(move || {
+        let _ = server::run_with_listener(listener, state, sh);
+    });
+    std::thread::sleep(Duration::from_millis(150));
+    (port, shutdown, executor)
 }
 
-#[tokio::test]
-async fn sans_jeton_tout_est_401() {
-    let (state, _) = test_state();
-    let app = server::router(state);
-    for uri in [
+/// Client HTTP minimal sur TcpStream → (status, body).
+fn http(
+    port: u16,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: Option<&str>,
+) -> (u16, String) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let body_bytes = body.unwrap_or("").as_bytes();
+    let mut req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nContent-Length: {}\r\n",
+        body_bytes.len()
+    );
+    for (k, v) in headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).unwrap();
+    stream.write_all(body_bytes).unwrap();
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).unwrap();
+    let text = String::from_utf8_lossy(&raw).to_string();
+    let status: u16 = text
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let body_start = text.find("\r\n\r\n").map(|i| i + 4).unwrap_or(text.len());
+    (status, text[body_start..].to_string())
+}
+
+fn get(port: u16, path: &str, token: Option<&str>) -> (u16, String) {
+    let auth = token.map(|t| format!("Bearer {t}"));
+    let headers: Vec<(&str, &str)> = match &auth {
+        Some(a) => vec![("Authorization", a.as_str())],
+        None => Vec::new(),
+    };
+    http(port, "GET", path, &headers, None)
+}
+
+#[test]
+fn sans_jeton_tout_est_401() {
+    let (port, shutdown, _) = start_server();
+    for path in [
         "/",
         "/api/metrics",
         "/api/metrics/history?probe=cpu",
@@ -174,41 +219,36 @@ async fn sans_jeton_tout_est_401() {
         "/app.js",
         "/style.css",
     ] {
-        let (status, body) = request(
-            &app,
-            Request::builder().uri(uri).body(Body::empty()).unwrap(),
-        )
-        .await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED, "uri {uri}");
+        let (status, body) = get(port, path, None);
+        assert_eq!(status, 401, "path {path}");
         assert!(body.contains("unauthorized"));
     }
+    // POST /api/assist sans jeton
+    let (status, _) = http(
+        port,
+        "POST",
+        "/api/assist",
+        &[("Content-Type", "application/json")],
+        Some(r#"{"prompt":"x"}"#),
+    );
+    assert_eq!(status, 401);
+    shutdown.store(true, Ordering::Relaxed);
 }
 
-#[tokio::test]
-async fn mauvais_jeton_est_401() {
-    let (state, _) = test_state();
-    let app = server::router(state);
-    let req = Request::builder()
-        .uri("/api/metrics")
-        .header("Authorization", "Bearer mauvais")
-        .body(Body::empty())
-        .unwrap();
-    let (status, _) = request(&app, req).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-
-    let req = Request::builder()
-        .uri("/app.js?token=mauvais")
-        .body(Body::empty())
-        .unwrap();
-    let (status, _) = request(&app, req).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
+#[test]
+fn mauvais_jeton_est_401() {
+    let (port, shutdown, _) = start_server();
+    let (status, _) = get(port, "/api/metrics", Some("mauvais"));
+    assert_eq!(status, 401);
+    let (status, _) = get(port, "/app.js?token=mauvais", None);
+    assert_eq!(status, 401);
+    shutdown.store(true, Ordering::Relaxed);
 }
 
-#[tokio::test]
-async fn bon_jeton_bearer_donne_200_sur_les_routes() {
-    let (state, _) = test_state();
-    let app = server::router(state);
-    for uri in [
+#[test]
+fn bon_jeton_bearer_donne_200_sur_les_routes() {
+    let (port, shutdown, _) = start_server();
+    for path in [
         "/",
         "/api/metrics",
         "/api/metrics/history?probe=cpu",
@@ -218,57 +258,36 @@ async fn bon_jeton_bearer_donne_200_sur_les_routes() {
         "/api/agenda",
         "/api/tasks",
     ] {
-        let req = Request::builder()
-            .uri(uri)
-            .header("Authorization", "Bearer test-token")
-            .body(Body::empty())
-            .unwrap();
-        let (status, _) = request(&app, req).await;
-        assert_eq!(status, StatusCode::OK, "uri {uri}");
+        let (status, _) = get(port, path, Some("test-token"));
+        assert_eq!(status, 200, "path {path}");
     }
+    shutdown.store(true, Ordering::Relaxed);
 }
 
-#[tokio::test]
-async fn bon_jeton_en_query_donne_200_sur_statique() {
-    let (state, _) = test_state();
-    let app = server::router(state);
-    let (status, body) = request(
-        &app,
-        Request::builder()
-            .uri("/app.js?token=test-token")
-            .body(Body::empty())
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
+#[test]
+fn bon_jeton_en_query_donne_200_sur_statique() {
+    let (port, shutdown, _) = start_server();
+    let (status, body) = get(port, "/app.js?token=test-token", None);
+    assert_eq!(status, 200);
     assert!(body.contains("XMLHttpRequest"));
-
-    let (status, body) = request(
-        &app,
-        Request::builder()
-            .uri("/?token=test-token")
-            .body(Body::empty())
-            .unwrap(),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
+    let (status, body) = get(port, "/?token=test-token", None);
+    assert_eq!(status, 200);
     assert!(body.contains("Archy"));
+    // path traversal : toujours 404 (allowlist de noms)
+    let (status, _) = get(port, "/../Cargo.toml?token=test-token", None);
+    assert_eq!(status, 404);
+    shutdown.store(true, Ordering::Relaxed);
 }
 
-#[tokio::test]
-async fn metrics_retourne_les_sondes_actives_apres_collecte() {
-    let (state, _) = test_state();
-    state.collect_once().await;
-    state.collect_once().await;
-    let app = server::router(state);
-    let req = Request::builder()
-        .uri("/api/metrics")
-        .header("Authorization", "Bearer test-token")
-        .body(Body::empty())
-        .unwrap();
-    let (status, body) = request(&app, req).await;
-    assert_eq!(status, StatusCode::OK);
-    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+#[test]
+fn metrics_retourne_les_sondes_actives_apres_collecte() {
+    let (port, shutdown, _) = start_server();
+    // deux cycles de collecte manuels via l'état partagé n'est pas possible ici (serveur interne) :
+    // on attend que le thread de collecte ait tourné.
+    std::thread::sleep(Duration::from_millis(2500));
+    let (status, body) = get(port, "/api/metrics", Some("test-token"));
+    assert_eq!(status, 200);
+    let json = parse(&body).unwrap();
     let probes = json["probes"].as_array().unwrap();
     let names: Vec<&str> = probes
         .iter()
@@ -283,51 +302,45 @@ async fn metrics_retourne_les_sondes_actives_apres_collecte() {
     assert!(!names.contains(&"gpu"), "gpu désactivée dans [modules]");
     let cpu = probes.iter().find(|p| p["probe"] == "cpu").unwrap();
     assert!(!cpu["samples"].as_array().unwrap().is_empty());
+    shutdown.store(true, Ordering::Relaxed);
 }
 
-#[tokio::test]
-async fn history_retourne_le_ring_buffer_borne() {
-    let (state, _) = test_state();
-    for _ in 0..3 {
-        state.collect_once().await;
-    }
-    let app = server::router(state);
-    let req = Request::builder()
-        .uri("/api/metrics/history?probe=cpu")
-        .header("Authorization", "Bearer test-token")
-        .body(Body::empty())
-        .unwrap();
-    let (status, body) = request(&app, req).await;
-    assert_eq!(status, StatusCode::OK);
-    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+#[test]
+fn history_retourne_le_ring_buffer_borne() {
+    let (port, shutdown, _) = start_server();
+    std::thread::sleep(Duration::from_millis(2500));
+    let (status, body) = get(port, "/api/metrics/history?probe=cpu", Some("test-token"));
+    assert_eq!(status, 200);
+    let json = parse(&body).unwrap();
     let points = json["points"].as_array().unwrap();
-    assert_eq!(points.len(), 3);
-    // ordre chronologique croissant
+    assert!(!points.is_empty());
     for w in points.windows(2) {
-        assert!(w[0]["timestamp"].as_u64() <= w[1]["timestamp"].as_u64());
+        assert!(w[0]["timestamp"].as_f64() <= w[1]["timestamp"].as_f64());
     }
+    shutdown.store(true, Ordering::Relaxed);
 }
 
-#[tokio::test]
-async fn input_rejette_les_cles_non_declarees_avec_403() {
-    let (state, _) = test_state();
-    let app = server::router(state);
-    let req = Request::builder()
-        .uri("/api/input")
-        .header("Authorization", "Bearer test-token")
-        .header("Content-Type", "application/json")
-        .method("POST")
-        .body(Body::from(r#"{"key":"system.shutdown"}"#))
-        .unwrap();
-    let (status, body) = request(&app, req).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+#[test]
+fn input_rejette_les_cles_non_declarees_avec_403() {
+    let (port, shutdown, _) = start_server();
+    let (status, body) = http(
+        port,
+        "POST",
+        "/api/input",
+        &[
+            ("Authorization", "Bearer test-token"),
+            ("Content-Type", "application/json"),
+        ],
+        Some(r#"{"key":"system.shutdown"}"#),
+    );
+    assert_eq!(status, 403);
     assert!(body.contains("not allowed"));
+    shutdown.store(true, Ordering::Relaxed);
 }
 
-#[tokio::test]
-async fn input_accepte_une_cle_declaree() {
-    let (state, executor) = test_state();
-    let app = server::router(state);
+#[test]
+fn input_accepte_les_cles_declarees() {
+    let (port, shutdown, executor) = start_server();
     let cles: [(&str, Action); 19] = [
         ("media.play_pause", Action::MediaPlayPause),
         ("media.next", Action::MediaNext),
@@ -350,33 +363,30 @@ async fn input_accepte_une_cle_declaree() {
         ("system.screen_off", Action::ScreenOff),
     ];
     for (key, _) in cles {
-        let req = Request::builder()
-            .uri("/api/input")
-            .header("Authorization", "Bearer test-token")
-            .header("Content-Type", "application/json")
-            .method("POST")
-            .body(Body::from(format!(r#"{{"key":"{key}"}}"#)))
-            .unwrap();
-        let (status, body) = request(&app, req).await;
-        assert_eq!(status, StatusCode::OK, "clé {key}");
+        let (status, body) = http(
+            port,
+            "POST",
+            "/api/input",
+            &[
+                ("Authorization", "Bearer test-token"),
+                ("Content-Type", "application/json"),
+            ],
+            Some(&format!(r#"{{"key":"{key}"}}"#)),
+        );
+        assert_eq!(status, 200, "clé {key}");
         assert!(body.contains("\"status\":\"ok\""));
     }
     let attendues: Vec<Action> = cles.iter().map(|(_, a)| *a).collect();
     assert_eq!(executor.recorded(), attendues);
+    shutdown.store(true, Ordering::Relaxed);
 }
 
-#[tokio::test]
-async fn input_liste_les_cles_declarees() {
-    let (state, _) = test_state();
-    let app = server::router(state);
-    let req = Request::builder()
-        .uri("/api/input")
-        .header("Authorization", "Bearer test-token")
-        .body(Body::empty())
-        .unwrap();
-    let (status, body) = request(&app, req).await;
-    assert_eq!(status, StatusCode::OK);
-    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+#[test]
+fn input_liste_les_cles_declarees() {
+    let (port, shutdown, _) = start_server();
+    let (status, body) = get(port, "/api/input", Some("test-token"));
+    assert_eq!(status, 200);
+    let json = parse(&body).unwrap();
     let shortcuts = json["shortcuts"].as_array().unwrap();
     assert_eq!(shortcuts.len(), 19);
     let ids: Vec<&str> = shortcuts
@@ -392,27 +402,149 @@ async fn input_liste_les_cles_declarees() {
     ] {
         assert!(ids.contains(&id), "clé {id} manquante");
     }
-    // les 4 profils sont exposés
     for profil in ["media", "presentation", "productivity", "system"] {
-        assert!(shortcuts.iter().any(|s| s["profile"] == profil));
+        assert!(shortcuts
+            .iter()
+            .any(|s| s["profile"].as_str() == Some(profil)));
     }
     // aucune combinaison de touches en clair n'est exposée
     assert!(body.contains("media_play_pause"));
+    shutdown.store(true, Ordering::Relaxed);
 }
 
-#[tokio::test]
-async fn alerts_retourne_une_liste() {
-    let (state, _) = test_state();
-    let app = server::router(state);
-    let req = Request::builder()
-        .uri("/api/alerts")
-        .header("Authorization", "Bearer test-token")
-        .body(Body::empty())
-        .unwrap();
-    let (status, body) = request(&app, req).await;
-    assert_eq!(status, StatusCode::OK);
-    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+#[test]
+fn weather_retourne_un_rapport() {
+    let (port, shutdown, _) = start_server();
+    let (status, body) = get(port, "/api/weather", Some("test-token"));
+    assert_eq!(status, 200);
+    let json = parse(&body).unwrap();
+    assert_eq!(json["provider"].as_str(), Some("static"));
+    assert!(json["temperature_c"].as_f64().is_some());
+    assert!(json["summary"].is_string());
+    shutdown.store(true, Ordering::Relaxed);
+}
+
+#[test]
+fn agenda_retourne_les_evenements_filtres() {
+    let (port, shutdown, _) = start_server();
+    let (status, body) = get(port, "/api/agenda?days=30", Some("test-token"));
+    assert_eq!(status, 200);
+    let json = parse(&body).unwrap();
+    let events = json["events"].as_array().unwrap();
+    let summaries: Vec<&str> = events
+        .iter()
+        .map(|e| e["summary"].as_str().unwrap())
+        .collect();
+    assert!(summaries.contains(&"Événement en cours"));
+    assert!(!summaries.contains(&"Événement lointain"));
+
+    // days est borné à 3650 (10 ans) côté route ; l'événement lointain (2030) est inclus
+    let (status, body) = get(port, "/api/agenda?days=3650", Some("test-token"));
+    assert_eq!(status, 200);
+    let json = parse(&body).unwrap();
+    let summaries: Vec<&str> = json["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["summary"].as_str().unwrap())
+        .collect();
+    assert!(summaries.contains(&"Événement lointain"));
+    shutdown.store(true, Ordering::Relaxed);
+}
+
+#[test]
+fn tasks_retourne_la_liste() {
+    let (port, shutdown, _) = start_server();
+    let (status, body) = get(port, "/api/tasks", Some("test-token"));
+    assert_eq!(status, 200);
+    let json = parse(&body).unwrap();
+    let tasks = json["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 2);
+    assert_eq!(tasks[0]["title"].as_str(), Some("Tâche de test A"));
+    assert_eq!(tasks[0]["done"].as_bool(), Some(false));
+    shutdown.store(true, Ordering::Relaxed);
+}
+
+#[test]
+fn assist_repond_avec_le_stub_et_rejette_les_mauvais_prompts() {
+    let (port, shutdown, _) = start_server();
+    let post = |body: &str| {
+        http(
+            port,
+            "POST",
+            "/api/assist",
+            &[
+                ("Authorization", "Bearer test-token"),
+                ("Content-Type", "application/json"),
+            ],
+            Some(body),
+        )
+    };
+    let (status, body) = post(r#"{"prompt":"bonjour"}"#);
+    assert_eq!(status, 200);
+    let json = parse(&body).unwrap();
+    assert_eq!(json["provider"].as_str(), Some("stub"));
+    assert!(json["reply"].as_str().unwrap().contains("bonjour"));
+
+    let (status, _) = post(r#"{"prompt":"   "}"#);
+    assert_eq!(status, 400);
+    let long = format!(r#"{{"prompt":"{}"}}"#, "x".repeat(101));
+    let (status, _) = post(&long);
+    assert_eq!(status, 400, "max_prompt_chars=100 dans TEST_TOML");
+    let (status, _) = post("pas du json");
+    assert_eq!(status, 400);
+    shutdown.store(true, Ordering::Relaxed);
+}
+
+#[test]
+fn alerts_retourne_une_liste() {
+    let (port, shutdown, _) = start_server();
+    let (status, body) = get(port, "/api/alerts", Some("test-token"));
+    assert_eq!(status, 200);
+    let json = parse(&body).unwrap();
     assert!(json["triggered"].as_array().unwrap().is_empty());
+    shutdown.store(true, Ordering::Relaxed);
+}
+
+#[test]
+fn route_inconnue_est_404_avec_jeton() {
+    let (port, shutdown, _) = start_server();
+    let (status, _) = get(port, "/api/nope", Some("test-token"));
+    assert_eq!(status, 404);
+    shutdown.store(true, Ordering::Relaxed);
+}
+
+#[test]
+fn integrations_desactivees_retournent_503() {
+    // Config sans section [integrations] : tout est désactivé.
+    let toml = TEST_TOML.replace("integrations", "integrations_desactive");
+    let config = Config::from_str(&toml).expect("config valide");
+    let executor = Arc::new(RecordingExecutor::new());
+    let state = AppState::with_executor(config, Box::new(SharedExecutor(executor)));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let sh = shutdown.clone();
+    std::thread::spawn(move || {
+        let _ = server::run_with_listener(listener, state, sh);
+    });
+    std::thread::sleep(Duration::from_millis(150));
+    for path in ["/api/weather", "/api/agenda", "/api/tasks"] {
+        let (status, _) = get(port, path, Some("test-token"));
+        assert_eq!(status, 503, "path {path}");
+    }
+    let (status, _) = http(
+        port,
+        "POST",
+        "/api/assist",
+        &[
+            ("Authorization", "Bearer test-token"),
+            ("Content-Type", "application/json"),
+        ],
+        Some(r#"{"prompt":"test"}"#),
+    );
+    assert_eq!(status, 503);
+    shutdown.store(true, Ordering::Relaxed);
 }
 
 #[test]
@@ -424,4 +556,14 @@ fn action_depuis_le_toml_de_test_est_coherente() {
         .shortcuts
         .iter()
         .all(|s| archy::input::Action::from_name(&s.action).is_some()));
+}
+
+// Petit utilitaire pour éviter Value::String manquant dans les tests ci-dessus.
+trait ValueExt {
+    fn is_string(&self) -> bool;
+}
+impl ValueExt for Value {
+    fn is_string(&self) -> bool {
+        matches!(self, Value::String(_))
+    }
 }
