@@ -65,3 +65,4 @@ Le projet est découpé en épics (voir `docs/epics/`) :
 - Ne pas exposer le service sur Internet, ni ouvrir de port sur le routeur.
 - Ne pas implémenter de contrôle clavier générique ; uniquement la liste blanche.
 - Ne pas introduire de framework web côté client (React, Vue, etc.).
+- Ne pas utiliser de dépendance externe.
