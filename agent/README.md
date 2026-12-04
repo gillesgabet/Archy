@@ -12,7 +12,7 @@ Agent Mistral (SDK `mistralai-agents`) qui synchronise un backlog projet depuis 
 ## Prérequis
 
 1. Connecteur **google_drive_mcp** connecté dans Mistral Studio (compte Google de l'utilisateur).
-2. Connecteur personnalisé **nommé `trello`** dans Mistral Studio, pointant sur le serveur MCP officiel Trello :
+2. Connecteur personnalisé **nommé `trello_9a07`** dans Mistral Studio (déjà ajouté et connecté), pointant sur le serveur MCP officiel Trello :
    - URL : `https://mcp.trello.com/v1`
    - Authentification : OAuth 2.0 (connexion au compte Trello dans le navigateur ; Trello ne supporte pas les jetons API pour MCP).
    - À ajouter depuis : https://console.mistral.ai/connectors/marketplace (rechercher « Trello MCP » / ajouter un serveur MCP personnalisé).

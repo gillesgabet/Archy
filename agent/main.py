@@ -20,7 +20,7 @@ agent = agents.Agent(
     ),
     connectors=[
         agents.connector("google_drive_mcp"),
-        agents.connector("trello"),
+        agents.connector("trello_9a07"),
     ],
 )
 
