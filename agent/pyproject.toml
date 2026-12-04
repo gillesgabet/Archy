@@ -5,6 +5,7 @@ description = "Agent that syncs DEVBOOK.md and SPxxUSxx.md files from Google Dri
 requires-python = ">=3.12"
 dependencies = [
     "mistralai-agents>=1.1.2,<1.2",
+    "opentelemetry-sdk==1.45.1",
 ]
 
 [tool.mistralai.agents]
