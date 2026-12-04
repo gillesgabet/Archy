@@ -1,0 +1,12 @@
+[project]
+name = "trello-backlog-agent"
+version = "0.1.0"
+description = "Agent that syncs DEVBOOK.md and SPxxUSxx.md files from Google Drive into a Trello board."
+requires-python = ">=3.12"
+dependencies = [
+    "mistralai-agents>=1.1.2,<1.2",
+    "httpx>=0.28",
+]
+
+[tool.mistralai.agents]
+entrypoint = "main:agent"
